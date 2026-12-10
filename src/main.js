@@ -1,0 +1,246 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Fighter } from './fighter.js';
+import { CameraRig } from './camera.js';
+import { AIController } from './ai.js';
+import { Input } from './input.js';
+import { sfx } from './audio.js';
+
+const ROUNDS = 3;
+const ROUND_TIME = 60;
+const BREAK_TIME = 4;
+const MIN_GAP = 0.8; // fighters' bodies never overlap closer than this (m)
+// Ring interior from the corner posts in gym.glb (metres); fighters keep 0.4 m off the ropes.
+const RING = { cx: -1.70, cz: 0.245, half: 2.31 - 0.4 };
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0b0d);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.35;
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.05, 60);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x302820, 1.1));
+const key = new THREE.DirectionalLight(0xfff1dd, 2.2);
+key.position.set(RING.cx + 2, 7, RING.cz + 3);
+key.target.position.set(RING.cx, 0, RING.cz);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 15 });
+key.shadow.bias = -0.0005;
+key.shadow.normalBias = 0.02;
+scene.add(key, key.target);
+const spot = new THREE.SpotLight(0xffffff, 60, 12, 0.7, 0.5, 1.6);
+spot.position.set(RING.cx, 5.5, RING.cz);
+spot.target.position.set(RING.cx, 0, RING.cz);
+scene.add(spot, spot.target);
+
+// ---------- loading ----------
+const manager = new THREE.LoadingManager();
+manager.onProgress = (_u, done, total) => { $('pct').textContent = `${Math.round((done / total) * 100)}%`; };
+const draco = new DRACOLoader(manager).setDecoderPath('/draco/');
+const loader = new GLTFLoader(manager).setDRACOLoader(draco);
+const $ = (id) => document.getElementById(id);
+
+const [gymGltf, blueGltf, redGltf] = await Promise.all(
+  ['/assets/gym.glb', '/assets/boxer_blue.glb', '/assets/boxer_red.glb'].map((u) => loader.loadAsync(u)),
+);
+
+// ---------- gym: collision + fade sets ----------
+const gym = gymGltf.scene;
+scene.add(gym);
+gym.updateMatrixWorld(true);
+const solids = [], fadeables = [], ringMeshes = [];
+const STRUCTURE = /Wall|Ground|Ceiling|Carpet|Glass/;
+gym.traverse((o) => {
+  if (!o.isMesh) return;
+  o.receiveShadow = true;
+  const isRing = /^Ring_/.test(o.name) || /^Ring_/.test(o.parent?.name ?? '');
+  const matName = (Array.isArray(o.material) ? o.material[0] : o.material).name;
+  if (isRing) { ringMeshes.push(o); fadeables.push(o); o.castShadow = true; return; }
+  if (/Ground|Carpet/.test(matName)) return;
+  solids.push(o);
+  if (!STRUCTURE.test(matName)) fadeables.push(o);
+});
+const down = new THREE.Raycaster(new THREE.Vector3(RING.cx, 4, RING.cz), new THREE.Vector3(0, -1, 0));
+const floorY = down.intersectObjects(ringMeshes, false)[0]?.point.y ?? 0.34;
+
+// ---------- fighters ----------
+const player = new Fighter(blueGltf, 'NIEBIESKI');
+const opp = new Fighter(redGltf, 'CZERWONY');
+scene.add(player.root, opp.root);
+const ai = new AIController(opp, player);
+const input = new Input();
+const rig = new CameraRig(camera, { solids, fadeables });
+
+// ---------- match flow ----------
+const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, winner: null, log: [] };
+const msg = (m, s = '') => { $('msg').textContent = m; $('sub').textContent = s; };
+
+function placeFighters() {
+  player.reset(new THREE.Vector3(RING.cx - 1.2, floorY, RING.cz), Math.PI / 2);
+  opp.reset(new THREE.Vector3(RING.cx + 1.2, floorY, RING.cz), -Math.PI / 2);
+}
+
+function startRound() {
+  const hp = [player.hp, opp.hp];
+  placeFighters();
+  if (game.round > 1) { player.hp = Math.min(100, hp[0] + 15); opp.hp = Math.min(100, hp[1] + 15); }
+  ai.reset();
+  rig.snap();
+  game.phase = 'intro'; game.t = 0; game.time = ROUND_TIME;
+  msg(`RUNDA ${game.round}`);
+}
+
+function newMatch() {
+  game.round = 1; game.score = { p: 0, o: 0 }; game.winner = null;
+  startRound();
+}
+
+function finish(winner, how) {
+  game.phase = 'end'; game.t = 0; game.winner = winner;
+  winner?.celebrate();
+  const who = winner === player ? 'WYGRYWASZ' : winner ? 'PRZEGRYWASZ' : 'REMIS';
+  msg(`${how} — ${who}`, 'Enter — rewanż');
+}
+
+let feedTimer = 0;
+function feed(text, color) {
+  const el = $('feed');
+  el.textContent = text; el.style.color = color; el.style.opacity = 1;
+  clearTimeout(feedTimer);
+  feedTimer = setTimeout(() => (el.style.opacity = 0), 900);
+  game.log.push(text);
+  if (game.log.length > 20) game.log.shift();
+}
+
+// attacker's punch reaches its impact frame
+function resolveHit(att, def, move) {
+  if (def.state === 'ko' || game.phase !== 'fight') return;
+  const to = new THREE.Vector3().subVectors(def.pos, att.pos).setY(0);
+  const dist = to.length();
+  const angle = att.forward().angleTo(to.normalize());
+  const label = move.label.toUpperCase();
+  if (dist > move.reach || angle > 0.7) {
+    sfx.whoosh(); att.st = Math.max(0, att.st - 3);
+    if (att === player) feed(`${label} — pudło`, '#aaa');
+    return;
+  }
+
+  let dmg = move.dmg * att.power;
+  if (def.isGuarding()) {
+    dmg *= move.pierce;
+    def.st = Math.max(0, def.st - move.cost * 0.7);
+    def.blockImpact(att, move);
+    def.hp = Math.max(0, def.hp - dmg);
+    sfx.block();
+    if (def === player) rig.shake(0.03);
+    feed(`${label} — blok`, '#9cf');
+  } else {
+    const counter = def.state === 'punch' && !def.impactDone;
+    if (counter) dmg *= 1.3;
+    feed(`${label}${counter ? ' (kontra)' : ''} — ${dmg.toFixed(0)}`, att === player ? '#ffd24d' : '#ff6b6b');
+    def.takeHit(dmg, move, att);
+    sfx.hit(dmg);
+    game.hitStop = 0.05 + dmg * 0.004;
+    rig.shake(def === player ? 0.12 : 0.05);
+    if (def === player) { $('flash').style.opacity = 1; setTimeout(() => ($('flash').style.opacity = 0), 120); }
+  }
+  game.score[att === player ? 'p' : 'o'] += dmg;
+  if (def.hp <= 0 && def.state !== 'ko') def.knockout(att);
+  if (def.state === 'ko') { sfx.ko(); game.phase = 'ko'; game.t = 0; msg('NOKAUT!'); }
+}
+
+function updateGame(dt) {
+  game.t += dt;
+  switch (game.phase) {
+    case 'intro':
+      if (game.t > 1.6 && $('msg').textContent !== 'WALCZ!') { msg('WALCZ!'); sfx.bell(1); }
+      if (game.t > 2.2) { game.phase = 'fight'; game.t = 0; msg(''); }
+      break;
+    case 'fight':
+      game.time -= dt;
+      if (game.time <= 0) {
+        game.time = 0; game.phase = 'break'; game.t = 0; sfx.bell(3);
+        msg('KONIEC RUNDY', `punkty: ${game.score.p.toFixed(0)} : ${game.score.o.toFixed(0)}`);
+      }
+      break;
+    case 'break':
+      if (game.t > BREAK_TIME) {
+        if (game.round < ROUNDS) { game.round++; startRound(); }
+        else {
+          const d = game.score.p - game.score.o;
+          finish(Math.abs(d) < 1 ? null : d > 0 ? player : opp, 'DECYZJA SĘDZIÓW');
+        }
+      }
+      break;
+    case 'ko':
+      if (game.t > 2) finish(player.state === 'ko' ? opp : player, 'KO');
+      break;
+  }
+}
+input.onKey = (code) => { if (code === 'Enter' && game.phase === 'end') newMatch(); };
+
+// keep fighters apart and inside the ropes
+function constrain() {
+  const d = new THREE.Vector3().subVectors(opp.pos, player.pos).setY(0);
+  const len = d.length();
+  if (len < MIN_GAP && len > 1e-4) {
+    const push = d.multiplyScalar((MIN_GAP - len) / len / 2);
+    opp.pos.add(push); player.pos.sub(push);
+  }
+  for (const f of [player, opp]) {
+    if (f.state === 'ko') continue; // a knocked-out fighter may fall into the ropes
+    f.pos.x = THREE.MathUtils.clamp(f.pos.x, RING.cx - RING.half, RING.cx + RING.half);
+    f.pos.z = THREE.MathUtils.clamp(f.pos.z, RING.cz - RING.half, RING.cz + RING.half);
+    f.pos.y = floorY;
+  }
+}
+
+function updateHud() {
+  $('p-hp').style.width = `${player.hp}%`; $('p-st').style.width = `${player.st}%`;
+  $('o-hp').style.width = `${opp.hp}%`; $('o-st').style.width = `${opp.st}%`;
+  $('round').textContent = `RUNDA ${game.round}/${ROUNDS}`;
+  const s = Math.ceil(game.time);
+  $('timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ---------- loop ----------
+const clock = new THREE.Clock();
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  let sim = dt;
+  if (game.hitStop > 0) { game.hitStop -= dt; sim = dt * 0.08; }
+
+  if (game.phase === 'fight') { input.apply(player.input); ai.update(sim); }
+  else { input.clear(player.input); input.clear(opp.input); }
+
+  player.update(sim, opp, resolveHit);
+  opp.update(sim, player, resolveHit);
+  constrain();
+  updateGame(dt);
+  rig.update(dt, player, opp);
+  updateHud();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+$('loading').remove();
+newMatch();
+frame();
+window.__game = { game, player, opp, ai, rig, camera, scene }; // console debugging handle
