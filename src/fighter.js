@@ -89,6 +89,8 @@ export class Fighter {
 
     this.head = this.model.getObjectByName('mixamorigHead');
     this.input = { mx: 0, my: 0, block: false, punch: null };
+    this.onSfx = null; // (name, fighter, data) -> plays a positioned sound
+    this.stepDist = 0;
     this.reset(new THREE.Vector3(), 0);
   }
 
@@ -152,11 +154,13 @@ export class Fighter {
     this.punchId++;
     this.playLayer(m.clip, { speed: this.speed });
     this.setState('punch');
+    this.onSfx?.('swing', this, { power: m.dmg / 10 });
     return true;
   }
 
   takeHit(dmg, move, from) {
     this.hp = Math.max(0, this.hp - dmg);
+    this.onSfx?.('hurt', this, { dmg });
     if (this.hp <= 0) return this.knockout(from);
     this.move = null; this.queued = null;
     this.playLayer(move.react, { speed: 1.25 });
@@ -234,6 +238,8 @@ export class Fighter {
     this.vel.lerp(want, 1 - Math.exp(-12 * dt));
     this.knock.multiplyScalar(Math.exp(-6 * dt));
     this.pos.addScaledVector(this.vel, dt).addScaledVector(this.knock, dt);
+    this.stepDist += (this.vel.length() + this.knock.length()) * dt;
+    if (this.stepDist > 0.32) { this.stepDist = 0; this.onSfx?.('step', this); }
     this.root.rotation.y = this.yaw;
     this.localVel.set(this.vel.dot(r), this.vel.dot(f)); // x: right, y: forward
 

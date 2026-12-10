@@ -6,15 +6,23 @@ npm run dev        # http://localhost:5173
 ```
 
 ## Sterowanie
-| Akcja | Klawisz |
-|---|---|
-| Ruch (do/od przeciwnika, krążenie) | WASD / strzałki |
-| Lewy / prawy prosty | LPM / PPM (lub J / K) |
-| Lewy / prawy sierpowy | Q / E (lub U / I) |
-| Lewy / prawy hak | Z / C (lub N / M) |
-| Garda | Spacja / Shift / środkowy przycisk myszy |
-| Zoom kamery | kółko myszy |
-| Rewanż po walce | Enter |
+Pad Xbox w układzie EA UFC / Fight Night (X/Y = ręka wiodąca/tylna, LB/RB = modyfikatory, RT = garda).
+
+| Akcja | Klawiatura / mysz | Pad Xbox |
+|---|---|---|
+| Ruch (do/od przeciwnika, krążenie) | WASD / strzałki | lewa gałka |
+| Lewy / prawy prosty | LPM / PPM (lub J / K) | X / Y |
+| Lewy / prawy sierpowy | Q / E (lub U / I) | LB + X / LB + Y |
+| Lewy / prawy hak | Z / C (lub N / M) | RB + X / RB + Y |
+| Garda (trzymaj) | Spacja / Shift / środkowy przycisk myszy | RT (lub LT) |
+| Kamera | kółko myszy (zoom) | prawa gałka: poziomo odchylenie, pionowo zoom |
+| Pauza | Esc / P | Menu |
+| Rewanż po walce | Enter | A / Menu |
+
+Wibracje pada: trafienie gracza (mocne), blok, trafienie przeciwnika (lekkie).
+
+## Dźwięk
+Syntetyzowany w Web Audio (`src/audio.js`), z panoramą względem kamery: zamach, wydech przy ciosie, trafienie w głowę/korpus, blok, pudło, kroki po ringu (czasem pisk butów), stęknięcie przy trafieniu, sapanie poniżej 45% staminy, gong.
 
 ## Zasady
 - 3 rundy × 60 s, przerwa 4 s (+15 HP, pełna stamina). KO kończy walkę, inaczej decyzja na punkty (zadane obrażenia).
@@ -35,7 +43,7 @@ blender -b -P tools/build_boxer.py -- assets/mixamo_out/blue_skin_idle.fbx asset
 blender -b -P tools/build_boxer.py -- assets/red_skin_idle.fbx assets/mixamo_out assets/src/boxer_light_2.glb public/assets/boxer_red.glb
 blender -b -P tools/build_gym.py -- assets/src/training_gym.glb public/assets/gym.glb
 ```
-`build_boxer.py` retargetuje animacje Mixamo „without skin” (inna poza spoczynkowa, obrót 180°) na szkielet ze skórą i przywraca materiały z oryginalnego GLB. `build_gym.py` rozbija ring na części (osobne zanikanie lin), decymuje gęste rekwizyty, kompresuje Draco (89 MB → 8 MB).
+`build_boxer.py` retargetuje animacje Mixamo „without skin” (inna poza spoczynkowa, obrót 180°) na szkielet ze skórą, przywraca materiały z oryginalnego GLB i odpina normal mapę skóry (po Mixamo nie pasuje do normalnych → trójkątne artefakty na plecach). `build_gym.py` rozbija ring na części (osobne zanikanie lin), decymuje gęste rekwizyty, kompresuje Draco (89 MB → 8 MB).
 
 ## Licencje
 „BOXER 3”, „BOXER LIGHT 2” — PONCHIK; „Training Gym” — local.yany; Sketchfab, CC BY 4.0. Animacje: Adobe Mixamo.

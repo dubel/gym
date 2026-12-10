@@ -86,6 +86,13 @@ for o in bpy.context.scene.objects:
             print('MAT', slot.material.name, '->', new.name if new else None)
             if new:
                 slot.material = new
+            # Skin normal maps were baked against the original vertex normals; Mixamo recomputes them,
+            # so the map shows faceted triangles on the back. Smooth shading looks right without it.
+            mat = slot.material
+            if mat and base(mat.name) == 'TORS':
+                for link in list(mat.node_tree.links):
+                    if link.to_socket.name == 'Normal':
+                        mat.node_tree.links.remove(link)
 
 arm.animation_data_create()
 arm.animation_data.action = None
@@ -98,4 +105,4 @@ print('ACTIONS', sorted(actions))
 
 bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', export_animation_mode='NLA_TRACKS',
                           export_force_sampling=True, export_optimize_animation_size=True,
-                          export_image_format='JPEG', export_jpeg_quality=85)
+                          export_image_format='JPEG', export_jpeg_quality=85, export_tangents=True)

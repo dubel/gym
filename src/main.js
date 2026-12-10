@@ -35,8 +35,8 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x302820, 1.1));
-const key = new THREE.DirectionalLight(0xfff1dd, 2.2);
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x302820, 0.8));
+const key = new THREE.DirectionalLight(0xfff1dd, 1.5);
 key.position.set(RING.cx + 2, 7, RING.cz + 3);
 key.target.position.set(RING.cx, 0, RING.cz);
 key.castShadow = true;
@@ -45,7 +45,7 @@ Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near:
 key.shadow.bias = -0.0005;
 key.shadow.normalBias = 0.02;
 scene.add(key, key.target);
-const spot = new THREE.SpotLight(0xffffff, 60, 12, 0.7, 0.5, 1.6);
+const spot = new THREE.SpotLight(0xffffff, 30, 12, 0.7, 0.5, 1.6);
 spot.position.set(RING.cx, 5.5, RING.cz);
 spot.target.position.set(RING.cx, 0, RING.cz);
 scene.add(spot, spot.target);
@@ -88,8 +88,40 @@ const ai = new AIController(opp, player);
 const input = new Input();
 const rig = new CameraRig(camera, { solids, fadeables });
 
+// ---------- positioned fighter sounds ----------
+const VOICE = new Map([[player, 0.95], [opp, 1.12]]); // pitch per fighter
+const _camRight = new THREE.Vector3(), _rel = new THREE.Vector3();
+function at(f, gain = 1) {
+  _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+  _rel.subVectors(f.pos, camera.position);
+  return {
+    pan: THREE.MathUtils.clamp(_rel.dot(_camRight) / 2.5, -0.8, 0.8),
+    gain: gain / (1 + Math.max(0, _rel.length() - 2) * 0.25),
+    pitch: VOICE.get(f),
+  };
+}
+function fighterSfx(name, f, data = {}) {
+  if (name === 'swing') { sfx.swing({ ...at(f), power: data.power }); sfx.exhale(at(f)); }
+  else if (name === 'hurt') sfx.hurt({ ...at(f), dmg: data.dmg });
+  else if (name === 'step') sfx.step(at(f, 0.8));
+}
+player.onSfx = opp.onSfx = fighterSfx;
+
+// gassed fighters pant, faster the emptier the tank
+function updateBreathing(dt) {
+  for (const f of [player, opp]) {
+    const tired = 1 - f.st / 45;
+    if (tired <= 0 || f.state === 'ko') { f.breathT = 0; continue; }
+    f.breathT = (f.breathT ?? 0) - dt;
+    if (f.breathT > 0) continue;
+    f.inhale = !f.inhale;
+    sfx.breath({ ...at(f, 0.6 + tired * 0.6), inhale: f.inhale });
+    f.breathT = (f.inhale ? 0.35 : 0.45) * (1.4 - tired * 0.6);
+  }
+}
+
 // ---------- match flow ----------
-const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, winner: null, log: [] };
+const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, winner: null, log: [], paused: false };
 const msg = (m, s = '') => { $('msg').textContent = m; $('sub').textContent = s; };
 
 function placeFighters() {
@@ -116,7 +148,7 @@ function finish(winner, how) {
   game.phase = 'end'; game.t = 0; game.winner = winner;
   winner?.celebrate();
   const who = winner === player ? 'WYGRYWASZ' : winner ? 'PRZEGRYWASZ' : 'REMIS';
-  msg(`${how} — ${who}`, 'Enter — rewanż');
+  msg(`${how} — ${who}`, input.hasPad ? 'A / Menu — rewanż' : 'Enter — rewanż');
 }
 
 let feedTimer = 0;
@@ -137,7 +169,7 @@ function resolveHit(att, def, move) {
   const angle = att.forward().angleTo(to.normalize());
   const label = move.label.toUpperCase();
   if (dist > move.reach || angle > 0.7) {
-    sfx.whoosh(); att.st = Math.max(0, att.st - 3);
+    sfx.whoosh(at(att)); att.st = Math.max(0, att.st - 3);
     if (att === player) feed(`${label} — pudło`, '#aaa');
     return;
   }
@@ -148,15 +180,17 @@ function resolveHit(att, def, move) {
     def.st = Math.max(0, def.st - move.cost * 0.7);
     def.blockImpact(att, move);
     def.hp = Math.max(0, def.hp - dmg);
-    sfx.block();
-    if (def === player) rig.shake(0.03);
+    sfx.block(at(def));
+    if (def === player) { rig.shake(0.03); input.rumble(0.25, 0.2, 80); }
     feed(`${label} — blok`, '#9cf');
   } else {
     const counter = def.state === 'punch' && !def.impactDone;
     if (counter) dmg *= 1.3;
     feed(`${label}${counter ? ' (kontra)' : ''} — ${dmg.toFixed(0)}`, att === player ? '#ffd24d' : '#ff6b6b');
     def.takeHit(dmg, move, att);
-    sfx.hit(dmg);
+    sfx.hit({ ...at(def), dmg, body: move.react === 'hit_body' });
+    if (def === player) input.rumble(0.5 + dmg * 0.03, 0.5, 160);
+    else if (att === player) input.rumble(0.15, 0.35, 70);
     game.hitStop = 0.05 + dmg * 0.004;
     rig.shake(def === player ? 0.12 : 0.05);
     if (def === player) { $('flash').style.opacity = 1; setTimeout(() => ($('flash').style.opacity = 0), 120); }
@@ -194,7 +228,13 @@ function updateGame(dt) {
       break;
   }
 }
-input.onKey = (code) => { if (code === 'Enter' && game.phase === 'end') newMatch(); };
+input.onAction = (a) => {
+  if (game.phase === 'end') { newMatch(); return; }
+  if (a === 'pause' && game.phase === 'fight') {
+    game.paused = !game.paused;
+    msg(game.paused ? 'PAUZA' : '', game.paused ? (input.hasPad ? 'Menu — wznów' : 'Esc / P — wznów') : '');
+  }
+};
 
 // keep fighters apart and inside the ropes
 function constrain() {
@@ -218,12 +258,21 @@ function updateHud() {
   $('round').textContent = `RUNDA ${game.round}/${ROUNDS}`;
   const s = Math.ceil(game.time);
   $('timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  if (helpPad !== input.hasPad) {
+    helpPad = input.hasPad;
+    $('help').textContent = helpPad ? HELP_PAD : HELP_KEYS;
+  }
 }
+let helpPad = null;
+const HELP_KEYS = 'WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja / Shift garda · kółko zoom · Esc pauza';
+const HELP_PAD = 'LS ruch · X lewy prosty · Y prawy prosty · LB + X/Y sierpowe · RB + X/Y haki · RT garda · RS kamera · Menu pauza';
 
 // ---------- loop ----------
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  input.poll();
+  if (game.paused) { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
   let sim = dt;
   if (game.hitStop > 0) { game.hitStop -= dt; sim = dt * 0.08; }
 
@@ -234,6 +283,8 @@ function frame() {
   opp.update(sim, player, resolveHit);
   constrain();
   updateGame(dt);
+  updateBreathing(dt);
+  rig.nudge(input.camYaw, input.camZoom, dt);
   rig.update(dt, player, opp);
   updateHud();
   renderer.render(scene, camera);

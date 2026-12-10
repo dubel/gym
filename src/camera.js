@@ -30,6 +30,7 @@ export class CameraRig {
     this.pos = new THREE.Vector3();
     this.look = new THREE.Vector3();
     this.shakeAmp = 0;
+    this.userYaw = 0;
     addEventListener('wheel', (e) => {
       this.zoom = THREE.MathUtils.clamp(this.zoom + Math.sign(e.deltaY) * 0.25, 1.4, MAX_DIST);
     }, { passive: true });
@@ -37,13 +38,19 @@ export class CameraRig {
 
   shake(a) { this.shakeAmp = Math.max(this.shakeAmp, a); }
 
+  // right-stick input: yaw swings the camera up to ~50 deg and springs back on release; vertical zooms
+  nudge(yawAxis, zoomAxis, dt) {
+    this.userYaw += (yawAxis * 0.9 - this.userYaw) * (1 - Math.exp(-6 * dt));
+    if (zoomAxis) this.zoom = THREE.MathUtils.clamp(this.zoom + zoomAxis * 2 * dt, 1.4, MAX_DIST);
+  }
+
   snap() { this.yaw = null; }
 
   update(dt, player, opp) {
     const pHead = player.headPos(_a);
     const oHead = opp.headPos(_b);
     const dx = player.pos.x - opp.pos.x, dz = player.pos.z - opp.pos.z;
-    const targetYaw = Math.atan2(dx, dz) + ORBIT_BIAS; // opponent -> player = "behind"
+    const targetYaw = Math.atan2(dx, dz) + ORBIT_BIAS + this.userYaw; // opponent -> player = "behind"
     const first = this.yaw === null;
     if (first) this.yaw = targetYaw;
     const d = Math.atan2(Math.sin(targetYaw - this.yaw), Math.cos(targetYaw - this.yaw));
