@@ -20,6 +20,9 @@ const HIT_STUN = 0.5;
 const WALK_SPEED = 1.5;     // m/s
 const STRAFE_SPEED = 1.25;
 const SIDE_CLIP = { right: 'walk_side_a', left: 'walk_side_b' };
+// natural ground speed of each step clip (m/s, measured from Mixamo's root travel; walk_fwd is in place,
+// estimated from its stride): playback is scaled so the feet keep up with the actual movement
+const STEP_CLIP_SPEED = [0.6, 0.89, 0.89, 0.89]; // forward, back, right, left
 const KEEP_ROOT_MOTION = new Set(['ko', 'victory', 'getup', 'jab', 'cross', 'hook_l', 'hook_r', 'upper_l', 'upper_r']);
 const SLIP_TIME = 0.5;      // s for a full slip / lean-back and return
 const SLIP_COST = 5;
@@ -57,18 +60,23 @@ function analyze(scene, clips) {
   const rh = rig.getObjectByName('mixamorigRightHand');
   const chest = rig.getObjectByName('mixamorigSpine2');
   const hips = rig.getObjectByName('mixamorigHips');
+  const head = rig.getObjectByName('mixamorigHead');
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const info = {};
   for (const clip of clips) {
     const act = mixer.clipAction(clip).play();
-    let extL = 0, extR = 0;
+    let extL = 0, extR = 0, moveStart = -1;
     const samples = [];
+    const head0 = new THREE.Vector3();
     for (let t = 0; t <= clip.duration * 0.7; t += 1 / 60) {
       mixer.setTime(t);
       rig.updateMatrixWorld(true);
       lh.getWorldPosition(a); rh.getWorldPosition(b); chest.getWorldPosition(c);
       extL = Math.max(extL, a.distanceTo(c)); extR = Math.max(extR, b.distanceTo(c));
       samples.push([t, a.z, b.z]); // the rig faces +Z
+      // first moment the head really moves (the KO clip stands still for a while before falling)
+      if (t === 0) head.getWorldPosition(head0);
+      else if (moveStart < 0 && head.getWorldPosition(c).distanceTo(head0) > 0.05) moveStart = t;
     }
     // where root motion leaves the hips (model frame): lets a fall be steered away from the ropes
     mixer.setTime(clip.duration - 1e-3); rig.updateMatrixWorld(true); // at duration a looping action wraps to 0
@@ -79,7 +87,7 @@ function analyze(scene, clips) {
     const hand = extL > extR ? 'Left' : 'Right';
     const k = hand === 'Left' ? 1 : 2;
     const impact = samples.reduce((m, s) => (s[k] > m[k] ? s : m))[0];
-    info[clip.name] = { impact, hand, travel };
+    info[clip.name] = { impact, hand, travel, moveStart: Math.max(0, moveStart) };
   }
   return info;
 }
@@ -248,12 +256,12 @@ export class Fighter {
   }
 
   // returns true when this hit left the fighter stunned
-  takeHit(dmg, zone, from) {
+  takeHit(dmg, zone, from, move) {
     this.hp = Math.max(0, this.hp - dmg);
     this.onSfx?.('hurt', this, { dmg });
     if (zone === 'body') this.stMax = Math.max(ST_MAX_FLOOR, this.stMax - dmg * 0.6);
     else { this.stun += dmg * STUN_PER_DMG; this.sinceHeadHit = 0; }
-    if (this.hp <= 0) { this.fall(from); return false; }
+    if (this.hp <= 0) { this.fall(from, move); return false; }
     this.move = null; this.queued = null;
     from.forward(this.knock).multiplyScalar(1.2 + dmg * 0.08);
     const react = zone === 'body' ? 'hit_body' : 'hit_head';
@@ -272,16 +280,28 @@ export class Fighter {
     from.forward(this.knock).multiplyScalar(0.5 + move.dmg * 0.03);
   }
 
-  // knocked down: lies there while the count runs (state 'down'); stayDown() makes it final
-  fall(from) {
+  // knocked down: lies there while the count runs (state 'down'); stayDown() makes it final.
+  // The fall starts where the KO clip starts moving and is turned to go the way the punch pushed:
+  // straight back for straights and uppercuts, sideways along a hook's arc.
+  fall(from, move) {
     this.move = null; this.queued = null;
     this.stun = 0;
-    this.playLayer('ko', { speed: 1 });
+    const ko = this.info.ko;
+    this.playLayer('ko', { time: Math.max(0, ko.moveStart - 0.05) });
     this.setState('down');
-    if (from) from.forward(this.knock).multiplyScalar(1.0);
+    this.fallYaw = this.yaw;
+    if (from) {
+      const push = from.forward(this.knock);
+      const side = move?.clip === 'hook_l' ? 0.8 : move?.clip === 'hook_r' ? -0.8 : 0; // left hook sweeps to the attacker's right
+      push.addScaledVector(_r.set(-push.z, 0, push.x), side).setY(0).normalize();
+      const travel = _a.copy(ko.travel).applyAxisAngle(_up, this.yaw);
+      this.fallYaw = this.yaw + Math.atan2(Math.sin(Math.atan2(push.x, push.z) - Math.atan2(travel.x, travel.z)),
+        Math.cos(Math.atan2(push.x, push.z) - Math.atan2(travel.x, travel.z)));
+      push.multiplyScalar(1.4);
+    }
     // predict where the body lands (clip root motion + knockback) and drift the root so it stays off the ropes
     if (this.ring) {
-      const land = _a.copy(this.info.ko.travel).applyAxisAngle(_up, this.yaw).add(this.pos).addScaledVector(this.knock, 1 / 6);
+      const land = _a.copy(ko.travel).applyAxisAngle(_up, this.fallYaw).add(this.pos).addScaledVector(this.knock, 1 / 6);
       const r = this.ring, lim = r.half - RING_MARGIN;
       this.fallShift.set(
         THREE.MathUtils.clamp(land.x, r.cx - lim, r.cx + lim) - land.x, 0,
@@ -325,7 +345,10 @@ export class Fighter {
     this.sinceSlip += dt;
     this.sinceHeadHit += dt;
     if (this.sinceHeadHit > STUN_HOLD && this.state !== 'stunned') this.stun = Math.max(0, this.stun - STUN_DECAY * dt);
-    if (this.state === 'down' && this.stateTime < 0.8) this.pos.addScaledVector(this.fallShift, dt / 0.8);
+    if (this.state === 'down' && this.stateTime < 0.8) {
+      this.pos.addScaledVector(this.fallShift, dt / 0.8);
+      this.yaw = dampAngle(this.yaw, this.fallYaw, 12, dt); // twist with the punch while the hips are still over the feet
+    }
 
     // always square up to the opponent, except once a punch is committed: it flies where it was aimed
     const committed = this.state === 'punch' && this.stateTime > 0.08;
@@ -456,9 +479,9 @@ export class Fighter {
     const moving = Math.min(1, speed / 0.35);
     const total = Math.abs(vx) + Math.abs(vy) || 1;
     const share = [Math.max(0, vy), Math.max(0, -vy), Math.max(0, vx), Math.max(0, -vx)].map((v) => v / total);
-    const nominal = (share[0] + share[1]) * WALK_SPEED + (share[2] + share[3]) * STRAFE_SPEED;
+    const nominal = share.reduce((n, w, i) => n + w * STEP_CLIP_SPEED[i], 0);
     // standing still: nominal is 0, and a NaN time scale would freeze the clips for good
-    const rate = nominal > 0 ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.3) : 1;
+    const rate = nominal > 0 ? THREE.MathUtils.clamp(speed / nominal, 0.7, 1.6) : 1;
     const [idle, ...steps] = this.base; // walk_fwd, walk_back, side right, side left
     idle.setEffectiveWeight((1 - moving) * baseW);
     steps.forEach((a, i) => a.setEffectiveWeight(share[i] * moving * baseW).setEffectiveTimeScale(rate));

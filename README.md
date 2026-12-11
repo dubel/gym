@@ -10,19 +10,19 @@ make build         # produkcyjny build do dist/
 Bez make: `npm install && npm run dev`.
 
 ## Sterowanie
-Pad Xbox w układzie EA UFC / Fight Night (X/Y = ręka wiodąca/tylna, LB/RB = modyfikatory, RT = garda).
+Pad Xbox: każdy cios ma własny przycisk, lewa strona pada to lewa ręka (bumpery proste, triggery sierpowe, X/B haki); garda na A/Y, uniki prawą gałką.
 
 | Akcja | Klawiatura / mysz | Pad Xbox |
 |---|---|---|
 | Ruch (do/od przeciwnika, krążenie) | WASD / strzałki | lewa gałka |
-| Lewy / prawy prosty | LPM / PPM (lub J / K) | X / Y |
-| Lewy / prawy sierpowy | Q / E (lub U / I) | LB + X / LB + Y |
-| Lewy / prawy hak | Z / C (lub N / M) | RB + X / RB + Y |
-| Garda wysoka (trzymaj) | Spacja / środkowy przycisk myszy | RT |
-| Garda niska (trzymaj) | Shift | RT + LT |
-| Unik w lewo / w prawo / odchylenie | F + A / D / S | LT + lewa gałka |
-| Wstawanie po nokdaunie | wciskaj J / K / LPM | wciskaj X / Y |
-| Kamera | kółko myszy (zoom) | prawa gałka: poziomo odchylenie, pionowo zoom |
+| Lewy / prawy prosty | LPM / PPM (lub J / K) | LB / RB |
+| Lewy / prawy sierpowy | Q / E (lub U / I) | LT / RT |
+| Lewy / prawy hak | Z / C (lub N / M) | X / B |
+| Garda wysoka (trzymaj) | Spacja / środkowy przycisk myszy | A |
+| Garda niska (trzymaj) | Shift | Y |
+| Unik w lewo / w prawo / odchylenie | F + A / D / S | prawa gałka w lewo / w prawo / w dół |
+| Wstawanie po nokdaunie | wciskaj J / K / LPM | wciskaj przyciski ciosów |
+| Kamera | kółko myszy (zoom) | krzyżak: lewo/prawo odchylenie, góra/dół zoom |
 | Pauza | Esc / P | Menu |
 | Rewanż po walce | Enter | A / Menu |
 

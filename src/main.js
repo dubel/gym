@@ -123,7 +123,7 @@ function updateBreathing(dt) {
 }
 
 // ---------- match flow ----------
-const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, winner: null, log: [], paused: false,
+const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, slowMo: 0, winner: null, log: [], paused: false,
   kd: { p: 0, o: 0 }, kdRound: { p: 0, o: 0 }, downed: null, count: 0, mash: 0, need: 0, aiRise: 0, how: 'KO' };
 const side = (f) => (f === player ? 'p' : 'o');
 const msg = (m, s = '') => { $('msg').textContent = m; $('sub').textContent = s; };
@@ -188,7 +188,7 @@ function resolveHit(att, def, move, zone) {
     sfx.block(at(def));
     if (def === player) { rig.shake(0.03); input.rumble(0.25, 0.2, 80); }
     feed(`${label} — blok`, '#9cf');
-    if (def.hp <= 0) def.fall(att);
+    if (def.hp <= 0) def.fall(att, move);
   } else {
     const counter = (def.state === 'punch' && !def.impactDone) || att.evadeT > 0;
     if (counter) dmg *= att.evadeT > 0 ? 1.5 : 1.3;
@@ -196,7 +196,7 @@ function resolveHit(att, def, move, zone) {
     att.evadeT = 0;
     if (zone === 'body') def.st = Math.max(0, def.st - dmg * 0.8); // body work drains the tank
     feed(`${label}${counter ? ' (kontra)' : ''} — ${dmg.toFixed(0)}`, att === player ? '#ffd24d' : '#ff6b6b');
-    if (def.takeHit(dmg, zone, att)) {
+    if (def.takeHit(dmg, zone, att, move)) {
       feed(def === player ? 'OSZOŁOMIONY — uciekaj!' : 'OSZOŁOMIONY — dobijaj!', def === player ? '#ff6b6b' : '#ffd24d');
       sfx.ko(); rig.shake(0.15);
     }
@@ -217,6 +217,7 @@ function knockdown(def) {
   game.kd[s]++; game.kdRound[s]++;
   game.score[s === 'p' ? 'o' : 'p'] += 10;
   sfx.ko(); rig.shake(0.2);
+  game.slowMo = 0.9; // let the fall land
   if (def === player) input.rumble(1, 1, 500);
   if (game.kdRound[s] >= 3) return endByKO(def, 'TKO');
   Object.assign(game, { phase: 'count', t: 0, count: 0, downed: def, mash: 0, need: 6 + 6 * game.kd[s] });
@@ -234,7 +235,7 @@ function endByKO(def, how) {
 function updateCount() {
   const d = game.downed;
   if (d.state === 'down') {
-    const c = Math.floor((game.t - 0.6) / 0.9) + 1; // referee: one count every 0.9 s
+    const c = Math.floor((game.t - 1.5) / 0.9) + 1; // referee: one count every 0.9 s, once the body is down
     if (c > game.count && c >= 1) {
       game.count = c;
       sfx.count();
@@ -243,7 +244,7 @@ function updateCount() {
     const bar = Math.min(10, Math.round((game.mash / game.need) * 10));
     if (game.count >= 1) {
       msg(String(game.count), d === player
-        ? `${input.hasPad ? 'X / Y' : 'J / K / LPM'} — wstawaj!  ${'▮'.repeat(bar)}${'▯'.repeat(10 - bar)}`
+        ? `${input.hasPad ? 'przyciski ciosów' : 'J / K / LPM'} — wstawaj!  ${'▮'.repeat(bar)}${'▯'.repeat(10 - bar)}`
         : '');
     }
     const rise = d === player ? game.mash >= game.need : game.count >= game.aiRise;
@@ -334,7 +335,7 @@ function updateHud() {
 }
 let helpPad = null;
 const HELP_KEYS = 'WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja garda · Shift garda nisko · F + A/D/S unik · kółko zoom · Esc pauza';
-const HELP_PAD = 'LS ruch · X lewy prosty · Y prawy prosty · LB + X/Y sierpowe · RB + X/Y haki · RT garda · RT + LT garda nisko · LT + LS unik · RS kamera · Menu pauza';
+const HELP_PAD = 'LS ruch · LB / RB proste · LT / RT sierpowe · X / B haki · A garda · Y garda nisko · RS unik · krzyżak kamera · Menu pauza';
 
 // ---------- loop ----------
 const clock = new THREE.Clock();
@@ -345,6 +346,7 @@ function frame() {
   if (game.paused) { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
   let sim = dt;
   if (game.hitStop > 0) { game.hitStop -= dt; sim = dt * 0.08; }
+  else if (game.slowMo > 0) { game.slowMo -= dt; sim = dt * 0.35; }
 
   if (game.phase === 'fight') { input.apply(player.input); ai.update(sim); }
   else {

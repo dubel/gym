@@ -1,15 +1,17 @@
 // Keyboard + mouse + Xbox pad -> fighter input. Punches are edge-triggered and buffered until read.
 //
-// Pad layout follows EA UFC / Fight Night conventions (standard Gamepad API mapping):
-//   LS move · X lead hand (jab) · Y rear hand (cross)
-//   LB + X/Y hooks · RB + X/Y uppercuts · RT hold guard (+ LT: low guard) · LT + LS left/right/back = slip / lean back
-//   RS horizontal nudges the camera, RS vertical zooms · Menu pause / rematch · A rematch
+// Pad layout (standard Gamepad API mapping): one button per punch, left side of the pad = left hand.
+//   LS move · LB / RB jab / cross · LT / RT left / right hook · X / B left / right uppercut
+//   A hold guard · Y hold low guard · RS flick left / right / down = slip / slip / lean back
+//   D-pad left/right nudges the camera, up/down zooms · Menu pause / rematch · A rematch
 const KEY_PUNCH = {
   KeyJ: 'jab', KeyK: 'cross',
   KeyQ: 'hook_l', KeyE: 'hook_r', KeyU: 'hook_l', KeyI: 'hook_r',
   KeyZ: 'upper_l', KeyC: 'upper_r', KeyN: 'upper_l', KeyM: 'upper_r',
 };
-const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9 };
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const PAD_PUNCH = [[BTN.LB, 'jab'], [BTN.RB, 'cross'], [BTN.LT, 'hook_l'], [BTN.RT, 'hook_r'], [BTN.X, 'upper_l'], [BTN.B, 'upper_r']];
+const SLIP_FLICK = 0.6; // right stick deflection that counts as a slip
 const DEAD = 0.22;
 
 const deadzone = (x, y) => {
@@ -29,10 +31,11 @@ export class Input {
     this.prev = [];
     this.stick = [0, 0];
     this.padBlock = false;
-    this.padSlip = false;
+    this.padLow = false;
+    this.padSlip = null;
     this.lastSlip = null;
-    this.camYaw = 0;  // -1..1 from right stick
-    this.camZoom = 0; // -1..1 from right stick
+    this.camYaw = 0;  // -1..1 from the d-pad
+    this.camZoom = 0; // -1..1 from the d-pad
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
@@ -58,19 +61,19 @@ export class Input {
   poll() {
     this.pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected) ?? null;
     const p = this.pad;
-    if (!p) { this.stick = [0, 0]; this.padBlock = this.padSlip = false; this.camYaw = this.camZoom = 0; return; }
+    if (!p) { this.stick = [0, 0]; this.padBlock = this.padLow = false; this.padSlip = null; this.camYaw = this.camZoom = 0; return; }
     const down = (i) => !!p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.3);
     const hit = (i) => down(i) && !this.prev[i];
 
     this.stick = deadzone(p.axes[0] ?? 0, p.axes[1] ?? 0);
     const [rx, ry] = deadzone(p.axes[2] ?? 0, p.axes[3] ?? 0);
-    this.camYaw = rx; this.camZoom = ry;
-    this.padBlock = down(BTN.RT);
-    this.padSlip = down(BTN.LT);
+    this.padSlip = rx > SLIP_FLICK ? 'right' : rx < -SLIP_FLICK ? 'left' : ry > SLIP_FLICK ? 'back' : null;
+    this.camYaw = (down(BTN.RIGHT) ? 1 : 0) - (down(BTN.LEFT) ? 1 : 0);
+    this.camZoom = (down(BTN.DOWN) ? 1 : 0) - (down(BTN.UP) ? 1 : 0);
+    this.padLow = down(BTN.Y);
+    this.padBlock = down(BTN.A) || this.padLow;
 
-    const mod = down(BTN.LB) ? 'hook' : down(BTN.RB) ? 'upper' : null;
-    if (hit(BTN.X)) this.pending = mod ? `${mod}_l` : 'jab';
-    if (hit(BTN.Y)) this.pending = mod ? `${mod}_r` : 'cross';
+    for (const [b, punch] of PAD_PUNCH) if (hit(b)) this.pending = punch;
     if (hit(BTN.MENU)) this.onAction?.('pause');
     if (hit(BTN.A)) this.onAction?.('confirm');
 
@@ -88,13 +91,15 @@ export class Input {
     inp.my = len > 1 ? my / len : my;
     const lowKey = k.has('ShiftLeft') || k.has('ShiftRight');
     inp.block = k.has('Space') || lowKey || this.mouseBlock || this.padBlock;
-    inp.low = lowKey || (this.padBlock && this.padSlip);
-    // head movement: hold F / LT and pick a direction; the stick then dodges instead of walking
-    const slipHeld = k.has('KeyF') || (this.padSlip && !this.padBlock);
-    const dir = !slipHeld ? null : inp.mx > 0.5 ? 'right' : inp.mx < -0.5 ? 'left' : inp.my < -0.5 ? 'back' : null;
+    inp.low = lowKey || this.padLow;
+    // head movement: keyboard holds F and picks a direction (movement keys then dodge instead of walking);
+    // the pad flicks the right stick
+    const slipKey = k.has('KeyF');
+    const keyDir = !slipKey ? null : inp.mx > 0.5 ? 'right' : inp.mx < -0.5 ? 'left' : inp.my < -0.5 ? 'back' : null;
+    const dir = keyDir ?? this.padSlip;
     inp.slip = dir && dir !== this.lastSlip ? dir : null;
     this.lastSlip = dir;
-    if (slipHeld) inp.mx = inp.my = 0;
+    if (slipKey) inp.mx = inp.my = 0;
     inp.punch = this.pending;
     this.pending = null;
   }
