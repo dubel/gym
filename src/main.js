@@ -354,4 +354,4 @@ function frame() {
 $('loading').remove();
 newMatch();
 frame();
-window.__game = { game, player, opp, ai, rig, camera, scene }; // console debugging handle
+window.__game = { game, player, opp, ai, rig, camera, scene, renderer }; // console debugging handle
