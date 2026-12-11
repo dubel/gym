@@ -97,7 +97,7 @@ export class Fighter {
     this.actions = {};
     for (const [n, clip] of Object.entries(this.clips)) this.actions[n] = this.mixer.clipAction(clip);
 
-    this.base = ['idle', 'walk_fwd', SIDE_CLIP.right, SIDE_CLIP.left].map((n) => this.actions[n]);
+    this.base = ['idle', 'walk_fwd', 'walk_back', SIDE_CLIP.right, SIDE_CLIP.left].map((n) => this.actions[n]);
     for (const a of this.base) a.play().setEffectiveWeight(0);
     this.layers = new Map(); // overlay action -> { w, target }
 
@@ -404,10 +404,10 @@ export class Fighter {
     const moving = Math.min(1, mf + ms);
     const wF = moving > 0 ? (mf / (mf + ms)) * moving : 0;
     const wS = moving > 0 ? (ms / (mf + ms)) * moving : 0;
-    const [idle, fwd, right, left] = this.base;
+    const [idle, fwd, back, right, left] = this.base;
     idle.setEffectiveWeight((1 - moving) * baseW);
-    fwd.setEffectiveWeight(wF * baseW);
-    fwd.setEffectiveTimeScale(vf >= 0 ? 1 : -1);
+    fwd.setEffectiveWeight(vf >= 0 ? wF * baseW : 0);
+    back.setEffectiveWeight(vf < 0 ? wF * baseW : 0);
     right.setEffectiveWeight(vs > 0 ? wS * baseW : 0);
     left.setEffectiveWeight(vs < 0 ? wS * baseW : 0);
   }
