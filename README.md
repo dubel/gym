@@ -1,9 +1,13 @@
 # Ring — gra bokserska (Three.js MVP)
 
 ```
-npm install
-npm run dev        # http://localhost:5173
+make run           # dev server w tle: http://127.0.0.1:5179/ (log: .vite.log)
+make stop          # zatrzymuje go
+make status
+make build         # produkcyjny build do dist/
 ```
+
+Bez make: `npm install && npm run dev`.
 
 ## Sterowanie
 Pad Xbox w układzie EA UFC / Fight Night (X/Y = ręka wiodąca/tylna, LB/RB = modyfikatory, RT = garda).
