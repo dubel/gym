@@ -51,7 +51,7 @@ Syntetyzowany w Web Audio (`src/audio.js`), z panoramą względem kamery: zamach
 - Gdy ciało gracza zasłania głowę/klatkę przeciwnika, gracz staje się półprzezroczysty.
 
 ## Pipeline assetów (`tools/`)
-Źródła w `assets/src` (Sketchfab GLB), riggowanie i animacje z Mixamo (`assets/mixamo_out`, `assets/red_skin_idle.fbx`).
+Źródła w `assets/src` (Sketchfab GLB), riggowanie i animacje z Mixamo (`assets/mixamo_out`, `assets/red_skin_idle.fbx`). Katalog `assets/` nie jest w repo (licencja Mixamo nie pozwala rozpowszechniać surowych plików animacji); gotowe modele są w `public/assets`.
 ```
 blender -b -P tools/build_boxer.py -- assets/mixamo_out/blue_skin_idle.fbx assets/mixamo_out assets/src/boxer_3.glb public/assets/boxer_blue.glb
 blender -b -P tools/build_boxer.py -- assets/red_skin_idle.fbx assets/mixamo_out assets/src/boxer_light_2.glb public/assets/boxer_red.glb
