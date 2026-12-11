@@ -457,7 +457,8 @@ export class Fighter {
     const total = Math.abs(vx) + Math.abs(vy) || 1;
     const share = [Math.max(0, vy), Math.max(0, -vy), Math.max(0, vx), Math.max(0, -vx)].map((v) => v / total);
     const nominal = (share[0] + share[1]) * WALK_SPEED + (share[2] + share[3]) * STRAFE_SPEED;
-    const rate = THREE.MathUtils.clamp(speed / nominal, 0.6, 1.3);
+    // standing still: nominal is 0, and a NaN time scale would freeze the clips for good
+    const rate = nominal > 0 ? THREE.MathUtils.clamp(speed / nominal, 0.6, 1.3) : 1;
     const [idle, ...steps] = this.base; // walk_fwd, walk_back, side right, side left
     idle.setEffectiveWeight((1 - moving) * baseW);
     steps.forEach((a, i) => a.setEffectiveWeight(share[i] * moving * baseW).setEffectiveTimeScale(rate));
