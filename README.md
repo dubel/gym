@@ -11,7 +11,7 @@ Bez make: `npm install && npm run dev`. Wersja online: https://dubel.dev/gym/ (d
 
 ## Tryby
 Menu na starcie (strzałki / W S + Enter, mysz albo krzyżak / lewa gałka + A):
-- **Sparing** — walka z AI na 3 rundy w ringu.
+- **Sparing** — walka z AI na 3 rundy w ringu, trzy poziomy: łatwy (rzadko czyta ciosy, długie przerwy między kombinacjami, słabsze ciosy), średni, trudny (czyta 9/10 ciosów wysoko/nisko, często robi uniki i zawsze kontruje, ciosy ×1.15).
 - **Trening** — swobodne chodzenie po sali i bicie w worki. Z dala od worka ruch jest względem kamery (do przodu i w bok postać skręca w stronę ruchu, do kamery cofa się tyłem). Bliżej niż 1,5 m od worka postać ustawia się do niego jak do przeciwnika (ruch i krążenie jak w ringu), puszcza go na 2,1 m. Worek to wahadło fizyczne (35 kg) na łańcuchu z belki: proste odpychają, sierpowe pchają w bok i skręcają, haki głównie podbijają. Uderzenie w worek i brzęk łańcucha mają własne dźwięki.
 
 Esc / Menu w trakcie gry: pauza z wyjściem do menu głównego.
@@ -39,7 +39,9 @@ Wibracje pada: trafienie gracza (mocne), blok, trafienie przeciwnika (lekkie).
 Syntetyzowany w Web Audio (`src/audio.js`), z panoramą względem kamery: zamach, wydech przy ciosie, trafienie w głowę/korpus, blok, pudło, kroki po ringu (czasem pisk butów), stęknięcie przy trafieniu, sapanie poniżej 45% staminy, gong, uderzenie w worek, brzęk łańcucha.
 
 ## Zasady
-- 3 rundy × 60 s, przerwa 4 s (+15 HP, pełna stamina). KO / TKO kończy walkę, inaczej decyzja na punkty (zadane obrażenia, +10 za nokdaun).
+- 3 rundy × 60 s, przerwa 8 s w narożniku (+15 HP): statystyki rundy (trafione/zadane, mocne ciosy, na korpus, w gardę, obrażenia, nokdauny) i karty sędziów; Enter / A pomija. KO / TKO kończy walkę, inaczej decyzja trzech sędziów.
+- Sędziowie punktują każdą rundę 10–9 (10–10 przy wyrównanej), każdy waży trochę inaczej obrażenia, liczbę trafień i mocne ciosy (sierpowe, haki); nokdaun to −1 pkt. Decyzja jednogłośna, niejednogłośna, większościowa albo remis.
+- Na start rundy kamera robi przelot nad ringiem. Po nokaucie powtórka decydującego nokdaunu: zwolnione tempo (0,4×), kamera z boku jedzie za upadającym (Enter / A pomija).
 - Trafienie liczy się tylko przy kontakcie rękawicy: prawy prosty i sierpowe trafiają w głowę, jab i haki także w korpus. Za daleko albo obok = pudło.
 - Unik (skłon w bok, odchylenie z krokiem w tył) zabiera ciało z linii ciosu; cios przeciwnika chybiony w trakcie uniku daje kontrę ×1.5. Unik w bok nie działa na sierpowe (lecą łukiem), odchylenie tak.
 - 0 HP = nokdaun: sędzia liczy do 10, wstajesz, wciskając przyciski ciosów (z każdym nokdaunem trzeba więcej). Po wstaniu 38/26/15 HP. Trzy nokdauny w rundzie = TKO.

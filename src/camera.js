@@ -5,6 +5,7 @@ import * as THREE from 'three';
 // - spring arm: pulls in when walls / gym equipment sit between the player and the camera
 // - line-of-sight fading: ring ropes, posts and props crossing the view to either fighter turn see-through
 // - the player's own body turns translucent when it covers the opponent's head or chest
+// - flyover(): at the start of a round it swoops in from high over the ring to its place
 const DIST = 2.5, HEIGHT = 0.7, SHOULDER = 0.7, MIN_DIST = 0.7, MAX_DIST = 4.0;
 const SELF_FADED = 0.35;
 const ORBIT_BIAS = 0.2; // rad, swings the camera toward the shoulder side so the opponent clears the player's body
@@ -24,6 +25,7 @@ export class CameraRig {
     this.fade = new Map(); // mesh -> { o: opacity, orig: material(s) }
     this.ray = new THREE.Raycaster();
     this.yaw = null;
+    this.fly = 0; this.flyDur = 1;
     this.dist = DIST;
     this.zoom = DIST;
     this.arm = DIST;
@@ -44,7 +46,10 @@ export class CameraRig {
     if (zoomAxis) this.zoom = THREE.MathUtils.clamp(this.zoom + zoomAxis * 2 * dt, 1.4, MAX_DIST);
   }
 
-  snap() { this.yaw = null; }
+  snap() { this.yaw = null; this.fly = 0; }
+
+  // swoop in from above the far side of the ring over the next `dur` seconds
+  flyover(dur) { this.snap(); this.fly = this.flyDur = dur; }
 
   update(dt, player, opp) {
     const pHead = player.headPos(_a);
@@ -75,6 +80,17 @@ export class CameraRig {
     // aim between the fighters, biased to the opponent, so both stay framed
     const lookTarget = _lt.copy(pHead).lerp(oHead, 0.55);
     lookTarget.y -= 0.15;
+    if (this.fly > 0) {
+      // orbit from the far side, high up, round to the usual place behind the player
+      this.fly = Math.max(0, this.fly - dt);
+      const t = 1 - this.fly / this.flyDur, k = t * t * (3 - 2 * t);
+      const mid = _mid.copy(player.pos).add(opp.pos).multiplyScalar(0.5);
+      const a = this.yaw + (1 - k) * 2.6, r = 5 - k * 2;
+      const from = _from.set(mid.x + Math.sin(a) * r, mid.y + 3.4 - k * 2, mid.z + Math.cos(a) * r);
+      desired.copy(from.lerp(desired, k));
+      lookTarget.copy(mid.setY(lookTarget.y - 0.3).lerp(lookTarget, k));
+      this.pos.copy(desired); this.look.copy(lookTarget);
+    }
     if (first) { this.pos.copy(desired); this.look.copy(lookTarget); }
     this.pos.lerp(desired, 1 - Math.exp(-12 * dt));
     this.look.lerp(lookTarget, 1 - Math.exp(-14 * dt));
@@ -87,18 +103,20 @@ export class CameraRig {
     }
     this.camera.lookAt(this.look);
 
-    // sample both bodies head-to-hips: thin ropes can cross the view at any height
-    const targets = _targets;
-    let i = 0;
-    for (const [f, head] of [[player, pHead], [opp, oHead]]) {
-      const floor = f.pos.y;
-      targets[i++].copy(head);
-      targets[i++].copy(f.pos).setY(floor + (head.y - floor) * 0.72);
-      targets[i++].copy(f.pos).setY(floor + (head.y - floor) * 0.5);
-      targets[i++].copy(f.pos).setY(floor + (head.y - floor) * 0.28);
-    }
+    const targets = sampleBodies(player, pHead, opp, oHead);
     this.updateFading(dt, targets);
     this.updateSelfFade(dt, player, targets[4], targets[5], pHead, targets[1]);
+  }
+
+  // a scripted shot (the knockout replay): camera placed by the caller, ropes in the way still fade,
+  // nobody turns see-through. Gameplay framing starts afresh afterwards.
+  shot(pos, look, dt, a, b) {
+    this.camera.position.copy(pos);
+    this.camera.lookAt(look);
+    this.updateFading(dt, sampleBodies(a, a.headPos(_a), b, b.headPos(_b)));
+    if (this.selfMats) for (const m of this.selfMats) { m.transparent = false; m.opacity = 1; }
+    this.selfO = 1;
+    this.snap();
   }
 
   // opponent head/chest hidden behind the player's head or chest (within body radius) -> see-through player
@@ -165,5 +183,18 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3();
 const _back = new THREE.Vector3(), _right = new THREE.Vector3(), _pivot = new THREE.Vector3();
 const _dir = new THREE.Vector3(), _up = new THREE.Vector3(), _des = new THREE.Vector3(), _lt = new THREE.Vector3();
 const _targets = Array.from({ length: 8 }, () => new THREE.Vector3());
+// both bodies sampled head to knees: thin ropes can cross the view at any height
+function sampleBodies(a, aHead, b, bHead) {
+  let i = 0;
+  for (const [f, head] of [[a, aHead], [b, bHead]]) {
+    const floor = f.pos.y;
+    _targets[i++].copy(head);
+    _targets[i++].copy(f.pos).setY(floor + (head.y - floor) * 0.72);
+    _targets[i++].copy(f.pos).setY(floor + (head.y - floor) * 0.5);
+    _targets[i++].copy(f.pos).setY(floor + (head.y - floor) * 0.28);
+  }
+  return _targets;
+}
 const _ray = new THREE.Ray(), _hit = new THREE.Vector3();
+const _mid = new THREE.Vector3(), _from = new THREE.Vector3();
 const _seg = new THREE.Line3();

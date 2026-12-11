@@ -25,6 +25,7 @@
     #round { font-size: 14px; letter-spacing: .2em; opacity: .85; }
     #timer { font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; }
     #msg { position: absolute; top: 34%; width: 100%; text-align: center; font-size: 64px; font-weight: 900; letter-spacing: .06em; text-shadow: 0 4px 12px #000; }
+    #msg.long { font-size: 40px; top: calc(34% + 14px); white-space: nowrap; }
     #sub { position: absolute; top: calc(34% + 80px); width: 100%; text-align: center; font-size: 20px; text-shadow: 0 2px 6px #000; }
     #help { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: .75; background: rgba(0,0,0,.45); padding: 6px 12px; border-radius: 6px; white-space: nowrap; }
     #feed { position: absolute; bottom: 60px; width: 100%; text-align: center; font-size: 22px; font-weight: 800; text-shadow: 0 2px 6px #000; opacity: 0; transition: opacity .2s; }
@@ -41,6 +42,20 @@
     #menu button.sel { background: #c41d1d; border-color: #ff6b6b; }
     #menu-hint { margin-top: 18px; font-size: 13px; opacity: .6; }
     body[data-mode="menu"] #hud > :not(#credits) { display: none; }
+    #corner { position: absolute; top: calc(34% + 118px); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.72);
+              border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 14px 22px; font-size: 15px; text-align: center; }
+    #corner[hidden], #replay[hidden] { display: none; }
+    #corner .ctitle { font-weight: 800; letter-spacing: .15em; margin-bottom: 8px; }
+    #corner .ctitle.small { font-size: 12px; margin: 12px 0 4px; opacity: .8; }
+    #corner table { border-collapse: collapse; margin: 0 auto; font-variant-numeric: tabular-nums; }
+    #corner td { padding: 2px 12px; }
+    #corner td.lab { text-align: left; opacity: .75; }
+    #corner td.blue { color: #7fb2ff; font-weight: 800; } #corner td.red { color: #ff8a8a; font-weight: 800; }
+    #corner td.tot { font-weight: 800; }
+    #corner .chint { margin-top: 10px; font-size: 12px; opacity: .6; }
+    #replay { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); font-weight: 900; letter-spacing: .3em;
+              color: #ffd24d; text-shadow: 0 2px 6px #000; font-size: 20px; }
+    body.replaying .bars, body.replaying #center { opacity: 0; }
     body[data-mode="train"] .bars.right { display: none; }
   </style>
 </head>
@@ -56,7 +71,7 @@
     </div>
     <div id="center"><div id="round">RUNDA 1/3</div><div id="timer">1:00</div></div>
     <div class="bars right">
-      <div class="name" style="color:#ff8a8a">CZERWONY</div>
+      <div class="name" style="color:#ff8a8a" id="o-name">CZERWONY</div>
       <div class="bar hp"><div class="fill" id="o-hp"></div></div>
       <div class="bar st"><div class="fill" id="o-st"></div></div>
       <div class="bar stun"><div class="fill" id="o-stun"></div></div>
@@ -64,6 +79,8 @@
     <div id="msg"></div>
     <div id="sub"></div>
     <div id="feed"></div>
+    <div id="corner" hidden></div>
+    <div id="replay" hidden>● POWTÓRKA</div>
     <div id="credits">Modele: „BOXER 3”, „BOXER LIGHT 2” — PONCHIK; „Training Gym” — local.yany (Sketchfab, CC BY 4.0). Animacje: Mixamo.</div>
     <div id="help">WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja garda · Shift garda nisko · F + A/D/S unik · kółko zoom · Esc pauza</div>
   </div>

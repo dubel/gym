@@ -1,10 +1,9 @@
 # TODO
 
-Kolejne pomysły na demo (zrobione: kontakt rękawicy, uniki, nokdaun z liczeniem, garda wysoka/niska, oszołomienie, menu, trening na workach).
+Kolejne pomysły na demo (zrobione: kontakt rękawicy, uniki, nokdaun z liczeniem, garda wysoka/niska, oszołomienie, menu, trening na workach, poziomy trudności, narożnik ze statystykami, karty sędziów, przelot kamery, powtórka nokautu).
 
-- [ ] Kamera: powtórka nokautu w zwolnionym tempie z boku, przelot nad ringiem na start rundy, lekki zoom przy klinczu.
-- [ ] Charakterystyki zawodników (szybkość, siła, kondycja, szczęka), wybór postaci, trzy poziomy trudności AI.
-- [ ] Narożnik między rundami: statystyki rundy (celność, mocne ciosy), karta punktowa trzech sędziów.
+- [ ] Kamera: lekki zoom przy klinczu; powtórka z kilku ujęć.
+- [ ] Charakterystyki zawodników (szybkość, siła, kondycja, szczęka), wybór postaci.
 - [ ] Oprawa: publiczność (sylwetki + dźwięk), nagrane głosy sędziego/komentatora, siniaki na teksturze twarzy.
 - [ ] Tryb dla dwóch graczy na jednej kanapie (pad + klawiatura albo dwa pady).
 - [ ] Szybsze ładowanie: lżejsze tekstury, kompresja animacji.

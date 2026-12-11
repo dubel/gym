@@ -5,13 +5,22 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Fighter } from './fighter.js';
 import { Bag } from './bag.js';
 import { CameraRig } from './camera.js';
-import { AIController } from './ai.js';
+import { AIController, LEVELS } from './ai.js';
+import { Replay } from './replay.js';
 import { Input } from './input.js';
 import { sfx } from './audio.js';
 
 const ROUNDS = 3;
 const ROUND_TIME = 60;
-const BREAK_TIME = 4;
+const BREAK_TIME = 8; // the corner: round stats and the judges' cards (Enter / A skips)
+const REPLAY_SPEED = 0.4;
+// Judges score each round 10-9 (10-10 if close) from what landed, each weighing it a little differently;
+// a knockdown costs the fighter a point.
+const JUDGES = [
+  { name: 'A', dmg: 1, landed: 0.6, power: 2.4 },
+  { name: 'B', dmg: 1.3, landed: 0.3, power: 1.6 },
+  { name: 'C', dmg: 0.8, landed: 1, power: 1.2 },
+];
 const MIN_GAP = 0.8; // fighters' bodies never overlap closer than this (m)
 // Ring interior from the corner posts in gym.glb (metres); fighters keep 0.4 m off the ropes.
 const RING = { cx: -1.70, cz: 0.245, half: 2.31 - 0.4 };
@@ -144,11 +153,17 @@ function updateBreathing(dt) {
 }
 
 // ---------- match flow ----------
-const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, slowMo: 0, winner: null, log: [], paused: false,
-  kd: { p: 0, o: 0 }, kdRound: { p: 0, o: 0 }, downed: null, count: 0, mash: 0, need: 0, aiRise: 0, how: 'KO' };
+const newStats = () => ({ thrown: 0, landed: 0, power: 0, body: 0, blocked: 0, dmg: 0, kd: 0 });
+const game = { phase: 'intro', t: 0, simT: 0, round: 1, time: ROUND_TIME, hitStop: 0, slowMo: 0, winner: null, log: [], paused: false,
+  kd: { p: 0, o: 0 }, kdRound: { p: 0, o: 0 }, downed: null, count: 0, mash: 0, need: 0, aiRise: 0, how: 'KO',
+  rs: { p: newStats(), o: newStats() }, ms: { p: newStats(), o: newStats() }, cards: JUDGES.map(() => []) };
+const replay = new Replay([player, opp]);
 let mode = 'menu'; // 'menu' (sparring scene idling behind the menu) | 'spar' | 'train'
 const side = (f) => (f === player ? 'p' : 'o');
-const msg = (m, s = '') => { $('msg').textContent = m; $('sub').textContent = s; };
+const msg = (m, s = '') => {
+  $('msg').textContent = m; $('sub').textContent = s;
+  $('msg').classList.toggle('long', m.length > 16); // decisions: one line, smaller
+};
 
 function placeFighters() {
   player.reset(new THREE.Vector3(RING.cx - 1.2, floorY, RING.cz), Math.PI / 2);
@@ -158,24 +173,93 @@ function placeFighters() {
 function startRound() {
   const hp = [player.hp, opp.hp];
   game.kdRound = { p: 0, o: 0 };
+  game.rs = { p: newStats(), o: newStats() };
   placeFighters();
   if (game.round > 1) { player.hp = Math.min(100, hp[0] + 15); opp.hp = Math.min(100, hp[1] + 15); }
   ai.reset();
-  rig.snap();
+  rig.flyover(2);
+  corner(false);
   game.phase = 'intro'; game.t = 0; game.time = ROUND_TIME;
   msg(`RUNDA ${game.round}`);
 }
 
 function newMatch() {
-  game.round = 1; game.score = { p: 0, o: 0 }; game.winner = null; game.kd = { p: 0, o: 0 };
+  game.round = 1; game.winner = null; game.kd = { p: 0, o: 0 };
+  game.ms = { p: newStats(), o: newStats() };
+  game.cards = JUDGES.map(() => []);
+  replay.clear(); replay.clip = null;
   startRound();
 }
 
-function finish(winner, how) {
+function finish(winner, how, detail = '') {
   game.phase = 'end'; game.t = 0; game.winner = winner;
   winner?.celebrate();
   const who = winner === player ? 'WYGRYWASZ' : winner ? 'PRZEGRYWASZ' : 'REMIS';
-  msg(`${how} — ${who}`, input.hasPad ? 'A — rewanż · B — menu' : 'Enter — rewanż · Esc — menu');
+  const hint = input.hasPad ? 'A — rewanż · B — menu' : 'Enter — rewanż · Esc — menu';
+  msg(`${how} — ${who}`, detail ? `${detail}   ·   ${hint}` : hint);
+  corner(true);
+}
+
+// ---------- scoring: round stats, judges' cards, the corner panel ----------
+function bump(s, key, v = 1) { game.rs[s][key] += v; game.ms[s][key] += v; }
+
+function scoreRound() {
+  const { p, o } = game.rs;
+  JUDGES.forEach((j, i) => {
+    const view = (st) => (st.dmg * j.dmg + st.landed * j.landed + st.power * j.power) * (0.92 + Math.random() * 0.16);
+    const vp = view(p), vo = view(o);
+    const card = [10, 10];
+    if (Math.abs(vp - vo) > 2 + 0.04 * Math.max(vp, vo)) card[vp > vo ? 1 : 0] = 9;
+    card[0] -= game.kdRound.p; card[1] -= game.kdRound.o;
+    game.cards[i].push(card);
+  });
+}
+
+function decision() {
+  const totals = game.cards.map((c) => c.reduce((t, [a, b]) => [t[0] + a, t[1] + b], [0, 0]));
+  const pw = totals.filter(([a, b]) => a > b).length, ow = totals.filter(([a, b]) => b > a).length;
+  const winner = pw >= 2 ? player : ow >= 2 ? opp : null;
+  const kind = !winner ? 'REMIS' : pw === 3 || ow === 3 ? 'JEDNOGŁOŚNA' : pw + ow === 3 ? 'NIEJEDNOGŁOŚNA' : 'WIĘKSZOŚCIOWA';
+  finish(winner, winner ? `DECYZJA ${kind}` : 'DECYZJA', totals.map(([a, b]) => `${a}–${b}`).join(' · '));
+}
+
+// stats of this round (break) or the whole fight (end), with the cards so far
+function corner(show) {
+  const el = $('corner');
+  el.hidden = !show;
+  if (!show) return;
+  const whole = game.phase === 'end';
+  const { p, o } = whole ? game.ms : game.rs;
+  const pct = (s) => (s.thrown ? Math.round((100 * s.landed) / s.thrown) : 0);
+  const rows = [
+    ['Trafione / zadane', (s) => `${s.landed} / ${s.thrown} (${pct(s)}%)`],
+    ['Mocne ciosy', (s) => s.power],
+    ['Na korpus', (s) => s.body],
+    ['W gardę', (s) => s.blocked],
+    ['Obrażenia', (s) => Math.round(s.dmg)],
+    ['Nokdauny', (s) => s.kd],
+  ];
+  const cell = (t, cls = '') => `<td class="${cls}">${t}</td>`;
+  let html = `<div class="ctitle">${whole ? 'PODSUMOWANIE WALKI' : `RUNDA ${game.round} — NAROŻNIK`}</div><table>`;
+  html += `<tr>${cell('')}${cell('TY', 'blue')}${cell(opp.name, 'red')}</tr>`;
+  for (const [label, f] of rows) html += `<tr>${cell(label, 'lab')}${cell(f(p))}${cell(f(o))}</tr>`;
+  html += '</table>';
+  if (game.cards[0].length) {
+    html += '<div class="ctitle small">KARTY SĘDZIÓW</div><table>';
+    JUDGES.forEach((j, i) => {
+      const c = game.cards[i];
+      const t = c.reduce((s, [a, b]) => [s[0] + a, s[1] + b], [0, 0]);
+      html += `<tr>${cell(`Sędzia ${j.name}`, 'lab')}${c.map(([a, b]) => cell(`${a}–${b}`)).join('')}${cell(`${t[0]}–${t[1]}`, 'tot')}</tr>`;
+    });
+    html += '</table>';
+  }
+  if (!whole) html += `<div class="chint">${input.hasPad ? 'A' : 'Enter'} — dalej</div>`;
+  el.innerHTML = html;
+}
+
+function nextRound() {
+  if (game.round < ROUNDS) { game.round++; startRound(); }
+  else decision();
 }
 
 let feedTimer = 0;
@@ -192,6 +276,8 @@ function feed(text, color) {
 function resolveHit(att, def, move, zone) {
   if (def.isDown() || game.phase !== 'fight') return;
   const label = move.label.toUpperCase();
+  const s = side(att);
+  bump(s, 'thrown');
   if (!zone) {
     sfx.whoosh(at(att)); att.st = Math.max(0, att.st - 3);
     if (def.slipping) {
@@ -201,8 +287,9 @@ function resolveHit(att, def, move, zone) {
     return;
   }
 
-  let dmg = move.dmg * att.power;
+  let dmg = move.dmg * att.power * (att === opp ? ai.level.dmg : 1);
   if (zone === 'guard') {
+    bump(s, 'blocked');
     dmg *= move.pierce;
     def.st = Math.max(0, def.st - move.cost * 0.7);
     def.blockImpact(att, move);
@@ -216,6 +303,9 @@ function resolveHit(att, def, move, zone) {
     if (counter) dmg *= att.evadeT > 0 ? 1.5 : 1.3;
     if (def.state === 'stunned') dmg *= 1.3;
     att.evadeT = 0;
+    bump(s, 'landed');
+    if (zone === 'body') bump(s, 'body');
+    if (!move.clip.startsWith('jab') && move.clip !== 'cross') bump(s, 'power'); // hooks and uppercuts
     if (zone === 'body') def.st = Math.max(0, def.st - dmg * 0.8); // body work drains the tank
     feed(`${label}${counter ? ' (kontra)' : ''} — ${dmg.toFixed(0)}`, att === player ? '#ffd24d' : '#ff6b6b');
     if (def.takeHit(dmg, zone, att, move)) {
@@ -229,7 +319,7 @@ function resolveHit(att, def, move, zone) {
     rig.shake(def === player ? 0.12 : 0.05);
     if (def === player) { $('flash').style.opacity = 1; setTimeout(() => ($('flash').style.opacity = 0), 120); }
   }
-  game.score[side(att)] += dmg;
+  bump(s, 'dmg', dmg);
   if (def.state === 'down') knockdown(def);
 }
 
@@ -237,7 +327,8 @@ function resolveHit(att, def, move, zone) {
 function knockdown(def) {
   const s = side(def);
   game.kd[s]++; game.kdRound[s]++;
-  game.score[s === 'p' ? 'o' : 'p'] += 10;
+  bump(s === 'p' ? 'o' : 'p', 'kd');
+  replay.mark(game.simT, def === player ? opp : player, def); // keep this one for the knockout replay
   sfx.ko(); rig.shake(0.2);
   game.slowMo = 0.9; // let the fall land
   if (def === player) input.rumble(1, 1, 500);
@@ -281,6 +372,48 @@ function updateCount() {
   }
 }
 
+// ---------- knockout replay: the decisive knockdown again, slowed, from the side ----------
+const shot = { from: new THREE.Vector3(), to: new THREE.Vector3(), look: new THREE.Vector3(), keep: null, hitDone: false };
+function startReplay() {
+  const c = replay.clip;
+  shot.keep = [player, opp].map((f) => [f.pos.clone(), f.yaw]);
+  replay.apply(c.hit);
+  const mid = c.att.pos.clone().add(c.def.pos).multiplyScalar(0.5);
+  const axis = c.def.pos.clone().sub(c.att.pos).setY(0).normalize();
+  const sideways = new THREE.Vector3(-axis.z, 0, axis.x);
+  // stand on whichever side has more room inside the ropes
+  const toCentre = new THREE.Vector3(RING.cx - mid.x, 0, RING.cz - mid.z);
+  if (sideways.dot(toCentre) < 0) sideways.negate();
+  const base = mid.clone().addScaledVector(sideways, 2.1).setY(floorY + 1.25);
+  shot.from.copy(base).addScaledVector(axis, -0.35);
+  shot.to.copy(base).addScaledVector(axis, 0.45).setY(floorY + 1.0);
+  shot.look.copy(mid).setY(floorY + 1.1);
+  shot.hitDone = false;
+  game.phase = 'replay'; game.t = 0;
+  msg('', ''); $('replay').hidden = false;
+  document.body.classList.add('replaying');
+}
+
+function updateReplay(dt) {
+  const c = replay.clip;
+  const t = c.t0 + game.t * REPLAY_SPEED;
+  replay.apply(Math.min(t, c.t1));
+  if (!shot.hitDone && t >= c.hit) { shot.hitDone = true; sfx.hit({ dmg: 14 }); sfx.ko(); }
+  const k = Math.min(1, (t - c.t0) / (c.t1 - c.t0));
+  // follow the falling fighter's hips, the camera drifting along the punch
+  const hips = c.def.hips.getWorldPosition(new THREE.Vector3());
+  shot.look.lerp(hips.setY(Math.max(floorY + 0.5, hips.y)), 1 - Math.exp(-3 * dt));
+  rig.shot(new THREE.Vector3().lerpVectors(shot.from, shot.to, k), shot.look, dt, c.att, c.def);
+  if (t >= c.t1 + 0.4) endReplay();
+}
+
+function endReplay() {
+  $('replay').hidden = true;
+  document.body.classList.remove('replaying');
+  [player, opp].forEach((f, i) => { f.pos.copy(shot.keep[i][0]); f.yaw = shot.keep[i][1]; f.root.rotation.y = f.yaw; });
+  finish(player.state === 'ko' ? opp : player, game.how);
+}
+
 function updateGame(dt) {
   game.t += dt;
   switch (game.phase) {
@@ -292,30 +425,33 @@ function updateGame(dt) {
       game.time -= dt;
       if (game.time <= 0) {
         game.time = 0; game.phase = 'break'; game.t = 0; sfx.bell(3);
-        msg('KONIEC RUNDY', `punkty: ${game.score.p.toFixed(0)} : ${game.score.o.toFixed(0)}`);
+        scoreRound();
+        msg('KONIEC RUNDY');
+        corner(true);
       }
       break;
     case 'break':
-      if (game.t > BREAK_TIME) {
-        if (game.round < ROUNDS) { game.round++; startRound(); }
-        else {
-          const d = game.score.p - game.score.o;
-          finish(Math.abs(d) < 1 ? null : d > 0 ? player : opp, 'DECYZJA SĘDZIÓW');
-        }
-      }
+      if (game.t > BREAK_TIME) nextRound();
       break;
     case 'count':
       updateCount();
       break;
     case 'ko':
-      if (game.t > 2.5) finish(player.state === 'ko' ? opp : player, game.how);
+      // wait for the fall to be on record (slow motion stretches it), then show it again
+      if (game.t > 2.5 && (!replay.pending || game.t > 6)) {
+        if (replay.clip) startReplay();
+        else finish(player.state === 'ko' ? opp : player, game.how);
+      }
+      break;
+    case 'replay':
+      updateReplay(dt);
       break;
   }
 }
 // ---------- menus ----------
-const menu = { items: null, sel: 0 };
-function openMenu(title, items) {
-  menu.items = items; menu.sel = 0;
+const menu = { items: null, sel: 0, back: null };
+function openMenu(title, items, { sel = 0, back = null } = {}) {
+  menu.items = items; menu.back = back;
   $('menu-title').textContent = title;
   const list = $('menu-items');
   list.replaceChildren(...items.map((it, i) => {
@@ -326,7 +462,7 @@ function openMenu(title, items) {
     return b;
   }));
   $('menu').hidden = false;
-  selectItem(0);
+  selectItem(sel);
 }
 function selectItem(i) {
   menu.sel = (i + menu.items.length) % menu.items.length;
@@ -337,7 +473,7 @@ function confirmItem() {
   closeMenu();
   it.run();
 }
-function closeMenu() { menu.items = null; $('menu').hidden = true; }
+function closeMenu() { menu.items = null; menu.back = null; $('menu').hidden = true; }
 
 function setMode(m) {
   mode = m;
@@ -349,6 +485,8 @@ function setMode(m) {
   input.clear(player.input);
   helpPad = null; // refresh the controls line
   msg('');
+  corner(false);
+  $('replay').hidden = true;
 }
 function mainMenu() {
   setMode('menu');
@@ -356,12 +494,22 @@ function mainMenu() {
   ai.reset();
   game.phase = 'menu';
   rig.snap();
-  openMenu('RING', [{ label: 'SPARING', run: startSpar }, { label: 'TRENING', run: startTraining }]);
+  openMenu('RING', [{ label: 'SPARING', run: levelMenu }, { label: 'TRENING', run: startTraining }]);
 }
-function startSpar() { setMode('spar'); newMatch(); }
+function levelMenu() {
+  const keys = Object.keys(LEVELS);
+  openMenu('POZIOM', keys.map((k) => ({ label: LEVELS[k].label, run: () => { ai.level = LEVELS[k]; startSpar(); } })),
+    { sel: keys.indexOf(Object.keys(LEVELS).find((k) => LEVELS[k] === ai.level)), back: mainMenu });
+}
+function startSpar() {
+  setMode('spar');
+  $('o-name').textContent = `${opp.name} · ${ai.level.label}`;
+  newMatch();
+}
 function pauseMenu() {
   game.paused = true;
-  openMenu('PAUZA', [{ label: 'WZNÓW', run: () => { game.paused = false; } }, { label: 'MENU GŁÓWNE', run: mainMenu }]);
+  const resume = () => { game.paused = false; };
+  openMenu('PAUZA', [{ label: 'WZNÓW', run: resume }, { label: 'MENU GŁÓWNE', run: mainMenu }], { back: resume });
 }
 
 input.onAction = (a) => {
@@ -369,15 +517,17 @@ input.onAction = (a) => {
     if (a === 'up') selectItem(menu.sel - 1);
     else if (a === 'down') selectItem(menu.sel + 1);
     else if (a === 'confirm') confirmItem();
-    else if ((a === 'back' || a === 'pause') && game.paused) { closeMenu(); game.paused = false; }
+    else if ((a === 'back' || a === 'pause') && menu.back) { const back = menu.back; closeMenu(); back(); }
     return;
   }
+  if (mode === 'spar' && game.phase === 'break' && a === 'confirm') { nextRound(); return; }
+  if (mode === 'spar' && game.phase === 'replay' && (a === 'confirm' || a === 'back')) { endReplay(); return; }
   if (mode === 'spar' && game.phase === 'end') {
     if (a === 'confirm') newMatch();
     else if (a === 'back' || a === 'pause') mainMenu();
     return;
   }
-  if (a === 'pause' && mode !== 'menu') pauseMenu();
+  if (a === 'pause' && mode !== 'menu' && game.phase !== 'replay') pauseMenu();
 };
 
 // ---------- training: roam the gym, work the bags ----------
@@ -542,6 +692,7 @@ function frame() {
 
   let framed = opp;
   if (mode === 'train') framed = updateTraining(sim, dt);
+  else if (game.phase === 'replay') updateGame(dt); // poses come from the recording, the camera is scripted
   else {
     if (game.phase === 'fight') { input.apply(player.input); ai.update(sim); }
     else {
@@ -552,11 +703,15 @@ function frame() {
     opp.update(sim, player, resolveHit);
     for (const b of bags) b.update(sim); // still swinging from training
     constrain();
+    game.simT += sim;
+    if (mode === 'spar' && game.phase !== 'end') replay.record(game.simT);
     updateGame(dt);
   }
   updateBreathing(dt);
-  rig.nudge(input.camYaw, input.camZoom, dt);
-  rig.update(dt, player, framed);
+  if (game.phase !== 'replay' || mode !== 'spar') {
+    rig.nudge(input.camYaw, input.camZoom, dt);
+    rig.update(dt, player, framed);
+  }
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -565,4 +720,4 @@ function frame() {
 $('loading').remove();
 mainMenu();
 frame();
-window.__game = { game, player, opp, ai, rig, camera, scene, renderer, bags, train, startSpar, startTraining, mainMenu }; // console debugging handle
+window.__game = { game, player, opp, ai, rig, camera, scene, renderer, bags, train, replay, startSpar, startTraining, mainMenu, nextRound }; // console debugging handle
