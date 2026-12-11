@@ -40,9 +40,10 @@ const STUN_DECAY = 18;         // per second, from STUN_HOLD s after the last he
 const STUN_HOLD = 1.2;
 const STUN_TIME = 2.4;         // s of wobbling, defenceless
 const RING_MARGIN = 0.35;
-// Mixamo's boxing stance points the rear (right) toe ~115 deg off the facing direction, nearly backwards.
-// Turn the whole rear leg about its hip-ankle axis (knee follows the toe) by this much toward the front.
-const REAR_LEG_TURN = 0.8; // rad      // m a falling body keeps from the ropes
+// Leg turns (rad, about each leg's hip-ankle axis so the knee follows the toe; + turns toward the left).
+// Mixamo's boxing stance points the rear (right) toe ~115 deg off the facing direction, nearly backwards;
+// the victory clip splays both feet ~60 deg out. Knockdown and getting up keep the clips' legs.
+const LEG_TURN = { fight: [0, 0.8], victory: [-0.6, 0.6], down: [0, 0] }; // [left, right]      // m a falling body keeps from the ropes
 
 // Mixamo clips carry hip travel; the game moves the fighter root itself, so flatten it.
 function stripRootTravel(clip) {
@@ -135,8 +136,8 @@ export class Fighter {
     this.chest = bone('Spine2');
     this.belly = bone('Spine');
     this.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
-    this.rearLeg = [bone('RightUpLeg'), bone('RightFoot')];
-    this.stanceW = 1;
+    this.legs = [[bone('LeftUpLeg'), bone('LeftFoot')], [bone('RightUpLeg'), bone('RightFoot')]];
+    this.legTurn = [0, 0];
     this.arms = { Left: [bone('LeftHand'), bone('LeftForeArm')], Right: [bone('RightHand'), bone('RightForeArm')] };
     this.input = { mx: 0, my: 0, block: false, low: false, punch: null, slip: null };
     this.onSfx = null; // (name, fighter, data) -> plays a positioned sound
@@ -449,18 +450,19 @@ export class Fighter {
     this.applySpineBend();
   }
 
-  // rear foot correction (see REAR_LEG_TURN); eased out while on the canvas, where the clips own the legs
+  // foot direction correction (see LEG_TURN), eased between states
   applyStance(dt) {
-    const target = this.isDown() ? 0 : 1;
-    this.stanceW += (target - this.stanceW) * (1 - Math.exp(-6 * dt));
-    if (this.stanceW < 0.01) return;
-    const [upLeg, foot] = this.rearLeg;
-    const axis = upLeg.getWorldPosition(_a).sub(foot.getWorldPosition(_b)).normalize();
-    _q.setFromAxisAngle(axis, REAR_LEG_TURN * this.stanceW);
-    upLeg.parent.getWorldQuaternion(_pq);
-    _lq.copy(_pq).invert().multiply(_q).multiply(_pq);
-    upLeg.quaternion.premultiply(_lq);
-    upLeg.updateMatrixWorld(true);
+    const want = LEG_TURN[this.isDown() ? 'down' : this.state === 'victory' ? 'victory' : 'fight'];
+    this.legs.forEach(([upLeg, foot], i) => {
+      this.legTurn[i] += (want[i] - this.legTurn[i]) * (1 - Math.exp(-6 * dt));
+      if (Math.abs(this.legTurn[i]) < 0.01) return;
+      const axis = upLeg.getWorldPosition(_a).sub(foot.getWorldPosition(_b)).normalize();
+      _q.setFromAxisAngle(axis, this.legTurn[i]);
+      upLeg.parent.getWorldQuaternion(_pq);
+      _lq.copy(_pq).invert().multiply(_q).multiply(_pq);
+      upLeg.quaternion.premultiply(_lq);
+      upLeg.updateMatrixWorld(true);
+    });
   }
 
   // procedural spine bend on top of the clip: slips (sideways / back), the low guard's crunch, a stunned wobble
