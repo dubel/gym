@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-// Punch table. Hits are decided by glove contact (see contactWith): straights and hooks only land on the head,
-// uppercuts (body: true) on the torso or the chin. pierce: share of damage that gets through a guard.
+// Punch table. Hits are decided by glove contact (see contactWith): crosses and hooks only land on the head,
+// jabs and uppercuts (body: true) on the torso or the head (a shorter boxer's jab lands on the chest). pierce: share of damage that gets through a guard.
 export const MOVES = {
-  jab:     { clip: 'jab',     dmg: 5,  cost: 7,  speed: 1.5,  pierce: 0.15, label: 'lewy prosty' },
+  jab:     { clip: 'jab',     body: true, dmg: 5,  cost: 7,  speed: 1.5,  pierce: 0.15, label: 'lewy prosty' },
   cross:   { clip: 'cross',   dmg: 9,  cost: 12, speed: 1.35, pierce: 0.15, label: 'prawy prosty' },
   hook_l:  { clip: 'hook_l',  dmg: 11, cost: 15, speed: 1.3,  pierce: 0.35, label: 'lewy sierpowy' },
   hook_r:  { clip: 'hook_r',  dmg: 12, cost: 16, speed: 1.25, pierce: 0.35, label: 'prawy sierpowy' },
@@ -28,6 +28,14 @@ const GETUP_SPEED = 2;
 // contact spheres (m)
 const GLOVE_R = 0.1, HEAD_R = 0.13, BODY_R = 0.17;
 const DOWN_STATES = new Set(['down', 'ko', 'getup']);
+const GUARD_HOLD = 0.12;       // s into the block clip
+const LOW_GUARD_CRUNCH = 0.3;  // rad of forward spine bend that tucks the elbows over the body
+const ST_MAX_FLOOR = 50;       // body shots lower the stamina ceiling down to this
+const STUN_PER_DMG = 3.5;       // stun meter per point of clean head damage; 100 = stunned
+const STUN_DECAY = 18;         // per second, from STUN_HOLD s after the last head shot
+const STUN_HOLD = 1.2;
+const STUN_TIME = 2.4;         // s of wobbling, defenceless
+const RING_MARGIN = 0.35;      // m a falling body keeps from the ropes
 
 // Mixamo clips carry hip travel; the game moves the fighter root itself, so flatten it.
 function stripRootTravel(clip) {
@@ -41,18 +49,19 @@ function stripRootTravel(clip) {
 }
 
 // Sample each clip once on a throwaway rig: punching hand = the one that extends most,
-// impact = that glove furthest forward (hip lunge included), guard = hands highest.
+// impact = that glove furthest forward (hip lunge included), travel = root motion of the hips.
 function analyze(scene, clips) {
   const rig = SkeletonUtils.clone(scene);
   const mixer = new THREE.AnimationMixer(rig);
   const lh = rig.getObjectByName('mixamorigLeftHand');
   const rh = rig.getObjectByName('mixamorigRightHand');
   const chest = rig.getObjectByName('mixamorigSpine2');
+  const hips = rig.getObjectByName('mixamorigHips');
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const info = {};
   for (const clip of clips) {
     const act = mixer.clipAction(clip).play();
-    let hy = -1e9, handsUp = 0, extL = 0, extR = 0;
+    let extL = 0, extR = 0;
     const samples = [];
     for (let t = 0; t <= clip.duration * 0.7; t += 1 / 60) {
       mixer.setTime(t);
@@ -60,14 +69,17 @@ function analyze(scene, clips) {
       lh.getWorldPosition(a); rh.getWorldPosition(b); chest.getWorldPosition(c);
       extL = Math.max(extL, a.distanceTo(c)); extR = Math.max(extR, b.distanceTo(c));
       samples.push([t, a.z, b.z]); // the rig faces +Z
-      const y = (a.y + b.y) / 2 - c.y;
-      if (y > hy) { hy = y; handsUp = t; }
     }
+    // where root motion leaves the hips (model frame): lets a fall be steered away from the ropes
+    mixer.setTime(clip.duration - 1e-3); rig.updateMatrixWorld(true); // at duration a looping action wraps to 0
+    const end = hips.getWorldPosition(new THREE.Vector3());
+    mixer.setTime(0); rig.updateMatrixWorld(true);
+    const travel = end.sub(hips.getWorldPosition(a)).setY(0);
     act.stop();
     const hand = extL > extR ? 'Left' : 'Right';
     const k = hand === 'Left' ? 1 : 2;
     const impact = samples.reduce((m, s) => (s[k] > m[k] ? s : m))[0];
-    info[clip.name] = { impact, handsUp, hand };
+    info[clip.name] = { impact, hand, travel };
   }
   return info;
 }
@@ -109,7 +121,7 @@ export class Fighter {
     this.belly = bone('Spine');
     this.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
     this.arms = { Left: [bone('LeftHand'), bone('LeftForeArm')], Right: [bone('RightHand'), bone('RightForeArm')] };
-    this.input = { mx: 0, my: 0, block: false, punch: null, slip: null };
+    this.input = { mx: 0, my: 0, block: false, low: false, punch: null, slip: null };
     this.onSfx = null; // (name, fighter, data) -> plays a positioned sound
     this.stepDist = 0;
     this.reset(new THREE.Vector3(), 0);
@@ -119,7 +131,10 @@ export class Fighter {
     this.root.position.copy(pos);
     this.yaw = yaw;
     this.root.rotation.y = yaw;
-    this.hp = 100; this.st = 100;
+    this.hp = 100; this.st = 100; this.stMax = 100;
+    this.stun = 0; this.sinceHeadHit = 9;
+    this.guardLow = false;
+    this.fallShift = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.knock = new THREE.Vector3();
     this.localVel = new THREE.Vector2();
@@ -170,10 +185,10 @@ export class Fighter {
     const g = this.glove(this.info[this.move.clip].hand, _g);
     const guard = opp.isGuarding();
     if (guard && (opp.glove('Left', _o).distanceTo(g) < GLOVE_R * 2.2 || opp.glove('Right', _o).distanceTo(g) < GLOVE_R * 2.2)) return 'guard';
-    if (opp.headDistance(g) < GLOVE_R + HEAD_R) return guard ? 'guard' : 'head';
+    if (opp.headDistance(g) < GLOVE_R + HEAD_R) return guard && !opp.guardLow ? 'guard' : 'head';
     if (!this.move.body) return null;
     for (const b of [opp.chest, opp.belly]) {
-      if (b.getWorldPosition(_o).distanceTo(g) < GLOVE_R + BODY_R) return guard ? 'guard' : 'body';
+      if (b.getWorldPosition(_o).distanceTo(g) < GLOVE_R + BODY_R) return guard && opp.guardLow ? 'guard' : 'body';
     }
     return null;
   }
@@ -232,14 +247,25 @@ export class Fighter {
     return true;
   }
 
-  takeHit(dmg, react, from) {
+  // returns true when this hit left the fighter stunned
+  takeHit(dmg, zone, from) {
     this.hp = Math.max(0, this.hp - dmg);
     this.onSfx?.('hurt', this, { dmg });
-    if (this.hp <= 0) return this.fall(from);
+    if (zone === 'body') this.stMax = Math.max(ST_MAX_FLOOR, this.stMax - dmg * 0.6);
+    else { this.stun += dmg * STUN_PER_DMG; this.sinceHeadHit = 0; }
+    if (this.hp <= 0) { this.fall(from); return false; }
     this.move = null; this.queued = null;
+    from.forward(this.knock).multiplyScalar(1.2 + dmg * 0.08);
+    const react = zone === 'body' ? 'hit_body' : 'hit_head';
+    if (this.state === 'stunned') { this.playLayer(react, { speed: 1.25 }); return false; }
+    if (this.stun >= 100) {
+      this.playLayer('hit_head', { speed: 0.4 });
+      this.setState('stunned');
+      return true;
+    }
     this.playLayer(react, { speed: 1.25 });
     this.setState('hit');
-    from.forward(this.knock).multiplyScalar(1.2 + dmg * 0.08);
+    return false;
   }
 
   blockImpact(from, move) {
@@ -249,9 +275,18 @@ export class Fighter {
   // knocked down: lies there while the count runs (state 'down'); stayDown() makes it final
   fall(from) {
     this.move = null; this.queued = null;
+    this.stun = 0;
     this.playLayer('ko', { speed: 1 });
     this.setState('down');
     if (from) from.forward(this.knock).multiplyScalar(1.0);
+    // predict where the body lands (clip root motion + knockback) and drift the root so it stays off the ropes
+    if (this.ring) {
+      const land = _a.copy(this.info.ko.travel).applyAxisAngle(_up, this.yaw).add(this.pos).addScaledVector(this.knock, 1 / 6);
+      const r = this.ring, lim = r.half - RING_MARGIN;
+      this.fallShift.set(
+        THREE.MathUtils.clamp(land.x, r.cx - lim, r.cx + lim) - land.x, 0,
+        THREE.MathUtils.clamp(land.z, r.cz - lim, r.cz + lim) - land.z);
+    }
   }
 
   stayDown() { this.setState('ko'); }
@@ -288,6 +323,9 @@ export class Fighter {
 
     this.evadeT = Math.max(0, this.evadeT - dt);
     this.sinceSlip += dt;
+    this.sinceHeadHit += dt;
+    if (this.sinceHeadHit > STUN_HOLD && this.state !== 'stunned') this.stun = Math.max(0, this.stun - STUN_DECAY * dt);
+    if (this.state === 'down' && this.stateTime < 0.8) this.pos.addScaledVector(this.fallShift, dt / 0.8);
 
     // always square up to the opponent, except once a punch is committed: it flies where it was aimed
     const committed = this.state === 'punch' && this.stateTime > 0.08;
@@ -301,6 +339,7 @@ export class Fighter {
       case 'block':
         if (inp.punch && this.startPunch(inp.punch)) break;
         if (inp.slip && this.startSlip(inp.slip)) break;
+        this.guardLow = !!inp.low;
         if (inp.block && this.state === 'free') { this.setState('block'); this.playLayer('block', { speed: 1.6 }); }
         else if (!inp.block && this.state === 'block') { this.setState('free'); this.releaseLayers(); }
         break;
@@ -330,6 +369,9 @@ export class Fighter {
       case 'slip':
         if (this.stateTime >= SLIP_TIME) this.setState('free');
         break;
+      case 'stunned':
+        if (this.stateTime >= STUN_TIME) { this.stun = 35; this.setState('free'); this.releaseLayers(); }
+        break;
       case 'getup':
         if (this.stateTime >= this.clips.getup.duration / GETUP_SPEED) { this.switchKeepingHips(null); this.setState('free'); }
         break;
@@ -338,12 +380,14 @@ export class Fighter {
 
     // hold the guard pose at its highest frame
     const blockAct = this.actions.block;
-    if (this.state === 'block' && blockAct.time > this.info.block.handsUp) blockAct.time = this.info.block.handsUp;
+    // the block clip flinches with the arms over the head: freeze it early, gloves at the face;
+    // the low guard adds a crunch on top (see applySpineBend)
+    if (this.state === 'block' && blockAct.time > GUARD_HOLD) blockAct.time = GUARD_HOLD;
 
     // locomotion in the opponent-facing frame (my = toward, mx = right)
     const f = this.forward(_f), r = _r.set(-f.z, 0, f.x);
-    const mobile = this.state === 'free' || this.state === 'block';
-    const slow = this.state === 'block' ? 0.5 : 1;
+    const mobile = this.state === 'free' || this.state === 'block' || this.state === 'stunned';
+    const slow = this.state === 'block' ? 0.5 : this.state === 'stunned' ? 0.3 : 1;
     const want = _v.set(0, 0, 0);
     if (mobile) {
       want.addScaledVector(f, inp.my * WALK_SPEED * slow).addScaledVector(r, inp.mx * STRAFE_SPEED * slow);
@@ -362,22 +406,28 @@ export class Fighter {
 
     // stamina
     const regen = this.state === 'punch' ? 0 : this.state === 'block' ? 6 : 13 - this.vel.length() * 3;
-    this.st = Math.min(100, this.st + regen * dt);
+    this.st = Math.min(this.stMax, this.st + regen * dt);
 
     this.blend(dt);
     this.mixer.update(dt);
-    this.applySlip();
+    this.applySpineBend();
   }
 
-  // procedural head movement: bend the spine sideways (slip) or backwards (lean back) on top of the clip
-  applySlip() {
-    if (this.state !== 'slip') return;
-    const t = this.stateTime / SLIP_TIME;
-    const w = t < 0.25 ? t / 0.25 : t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
-    const e = w * w * (3 - 2 * w);
-    const f = this.forward(_f);
-    const axis = this.slipDir === 'back' ? _r.set(-f.z, 0, f.x) : f;
-    _q.setFromAxisAngle(axis, (SLIP_ANGLE[this.slipDir] * e) / this.spine.length);
+  // procedural spine bend on top of the clip: slips (sideways / back), the low guard's crunch, a stunned wobble
+  applySpineBend() {
+    const f = this.forward(_f), right = _r.set(-f.z, 0, f.x);
+    let axis, angle;
+    if (this.state === 'slip') {
+      const t = this.stateTime / SLIP_TIME;
+      const w = t < 0.25 ? t / 0.25 : t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
+      axis = this.slipDir === 'back' ? right : f;
+      angle = SLIP_ANGLE[this.slipDir] * w * w * (3 - 2 * w);
+    } else if (this.state === 'block' && this.guardLow) {
+      axis = right; angle = -LOW_GUARD_CRUNCH * Math.min(1, this.stateTime / 0.12);
+    } else if (this.state === 'stunned') {
+      axis = f; angle = 0.22 * Math.sin(this.stateTime * 7) * Math.min(1, (STUN_TIME - this.stateTime) / 0.4);
+    } else return;
+    _q.setFromAxisAngle(axis, angle / this.spine.length);
     for (const b of this.spine) {
       b.parent.getWorldQuaternion(_pq);
       // world-space rotation R applied to a bone: local' = P^-1 R P local
@@ -399,21 +449,23 @@ export class Fighter {
     for (const [act, l] of this.layers) act.setEffectiveWeight(l.w * norm);
     const baseW = Math.max(0, 1 - sum);
 
-    const vf = this.localVel.y / WALK_SPEED, vs = this.localVel.x / STRAFE_SPEED;
-    const mf = Math.min(1, Math.abs(vf)), ms = Math.min(1, Math.abs(vs));
-    const moving = Math.min(1, mf + ms);
-    const wF = moving > 0 ? (mf / (mf + ms)) * moving : 0;
-    const wS = moving > 0 ? (ms / (mf + ms)) * moving : 0;
-    const [idle, fwd, back, right, left] = this.base;
+    // directional blend: each step clip by its share of the walking direction; full weight from a
+    // slow shuffle up, playback rate following the speed
+    const { x: vx, y: vy } = this.localVel;
+    const speed = Math.hypot(vx, vy);
+    const moving = Math.min(1, speed / 0.35);
+    const total = Math.abs(vx) + Math.abs(vy) || 1;
+    const share = [Math.max(0, vy), Math.max(0, -vy), Math.max(0, vx), Math.max(0, -vx)].map((v) => v / total);
+    const nominal = (share[0] + share[1]) * WALK_SPEED + (share[2] + share[3]) * STRAFE_SPEED;
+    const rate = THREE.MathUtils.clamp(speed / nominal, 0.6, 1.3);
+    const [idle, ...steps] = this.base; // walk_fwd, walk_back, side right, side left
     idle.setEffectiveWeight((1 - moving) * baseW);
-    fwd.setEffectiveWeight(vf >= 0 ? wF * baseW : 0);
-    back.setEffectiveWeight(vf < 0 ? wF * baseW : 0);
-    right.setEffectiveWeight(vs > 0 ? wS * baseW : 0);
-    left.setEffectiveWeight(vs < 0 ? wS * baseW : 0);
+    steps.forEach((a, i) => a.setEffectiveWeight(share[i] * moving * baseW).setEffectiveTimeScale(rate));
   }
 }
 
 const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3(), _d = new THREE.Vector3();
 const _g = new THREE.Vector3(), _o = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
 const _seg = new THREE.Line3();
+const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _lq = new THREE.Quaternion();

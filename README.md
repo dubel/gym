@@ -18,7 +18,8 @@ Pad Xbox w układzie EA UFC / Fight Night (X/Y = ręka wiodąca/tylna, LB/RB = m
 | Lewy / prawy prosty | LPM / PPM (lub J / K) | X / Y |
 | Lewy / prawy sierpowy | Q / E (lub U / I) | LB + X / LB + Y |
 | Lewy / prawy hak | Z / C (lub N / M) | RB + X / RB + Y |
-| Garda (trzymaj) | Spacja / Shift / środkowy przycisk myszy | RT |
+| Garda wysoka (trzymaj) | Spacja / środkowy przycisk myszy | RT |
+| Garda niska (trzymaj) | Shift | RT + LT |
 | Unik w lewo / w prawo / odchylenie | F + A / D / S | LT + lewa gałka |
 | Wstawanie po nokdaunie | wciskaj J / K / LPM | wciskaj X / Y |
 | Kamera | kółko myszy (zoom) | prawa gałka: poziomo odchylenie, pionowo zoom |
@@ -32,10 +33,13 @@ Syntetyzowany w Web Audio (`src/audio.js`), z panoramą względem kamery: zamach
 
 ## Zasady
 - 3 rundy × 60 s, przerwa 4 s (+15 HP, pełna stamina). KO / TKO kończy walkę, inaczej decyzja na punkty (zadane obrażenia, +10 za nokdaun).
-- Trafienie liczy się tylko przy kontakcie rękawicy: proste i sierpowe trafiają w głowę, haki w korpus lub podbródek. Za daleko albo obok = pudło.
+- Trafienie liczy się tylko przy kontakcie rękawicy: prawy prosty i sierpowe trafiają w głowę, jab i haki także w korpus. Za daleko albo obok = pudło.
 - Unik (skłon w bok, odchylenie z krokiem w tył) zabiera ciało z linii ciosu; cios przeciwnika chybiony w trakcie uniku daje kontrę ×1.5. Unik w bok nie działa na sierpowe (lecą łukiem), odchylenie tak.
 - 0 HP = nokdaun: sędzia liczy do 10, wstajesz, wciskając przyciski ciosów (z każdym nokdaunem trzeba więcej). Po wstaniu 38/26/15 HP. Trzy nokdauny w rundzie = TKO.
-- Ciosy na korpus zabierają też staminę.
+- Ciosy na korpus zabierają staminę i obniżają jej maksimum w rundzie (do 50%; czerwony koniec paska).
+- Garda wysoka chroni głowę, niska korpus — cios w odsłonięte miejsce przechodzi w całości.
+- Czyste trafienia w głowę nabijają pasek oszołomienia (fioletowy). Pełny: zawodnik chwieje się 2,4 s bez możliwości ciosu i gardy, obrażenia ×1.3; gracz widzi rozmazany obraz. Pasek opada po ~1 s bez trafienia.
+- Upadający zawodnik zostaje w ringu (lądowanie jest korygowane przy linach).
 - Stamina: każdy cios kosztuje, zmęczenie osłabia i spowalnia ciosy; pudło kosztuje dodatkowo.
 - Garda przepuszcza część obrażeń: proste 15%, sierpowe 35%, haki 50%; blok zjada staminę.
 - Trafienie w trakcie zamachu przeciwnika = kontra ×1.3. Ciosy można łączyć w kombinacje (wciśnij następny w trakcie).

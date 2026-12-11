@@ -107,6 +107,7 @@ function fighterSfx(name, f, data = {}) {
   else if (name === 'slip') sfx.swing({ ...at(f, 0.6), power: 0.6 });
 }
 player.onSfx = opp.onSfx = fighterSfx;
+player.ring = opp.ring = RING; // falls are steered to land inside
 
 // gassed fighters pant, faster the emptier the tank
 function updateBreathing(dt) {
@@ -191,10 +192,14 @@ function resolveHit(att, def, move, zone) {
   } else {
     const counter = (def.state === 'punch' && !def.impactDone) || att.evadeT > 0;
     if (counter) dmg *= att.evadeT > 0 ? 1.5 : 1.3;
+    if (def.state === 'stunned') dmg *= 1.3;
     att.evadeT = 0;
     if (zone === 'body') def.st = Math.max(0, def.st - dmg * 0.8); // body work drains the tank
     feed(`${label}${counter ? ' (kontra)' : ''} — ${dmg.toFixed(0)}`, att === player ? '#ffd24d' : '#ff6b6b');
-    def.takeHit(dmg, zone === 'body' ? 'hit_body' : 'hit_head', att);
+    if (def.takeHit(dmg, zone, att)) {
+      feed(def === player ? 'OSZOŁOMIONY — uciekaj!' : 'OSZOŁOMIONY — dobijaj!', def === player ? '#ff6b6b' : '#ffd24d');
+      sfx.ko(); rig.shake(0.15);
+    }
     sfx.hit({ ...at(def), dmg, body: zone === 'body' });
     if (def === player) input.rumble(0.5 + dmg * 0.03, 0.5, 160);
     else if (att === player) input.rumble(0.15, 0.35, 70);
@@ -311,6 +316,14 @@ function constrain() {
 function updateHud() {
   $('p-hp').style.width = `${player.hp}%`; $('p-st').style.width = `${player.st}%`;
   $('o-hp').style.width = `${opp.hp}%`; $('o-st').style.width = `${opp.st}%`;
+  for (const [f, k] of [[player, 'p'], [opp, 'o']]) {
+    // stamina ceiling lost to body shots shows as a red end of the bar; stun meter below
+    $(`${k}-st`).parentElement.style.setProperty('--lost', `${100 - f.stMax}%`);
+    $(`${k}-stun`).style.width = `${Math.min(100, f.state === 'stunned' ? 100 : f.stun)}%`;
+  }
+  // stunned player: the picture swims
+  const blur = player.state === 'stunned' ? 2.5 * Math.min(1, (2.4 - player.stateTime) / 0.5) : 0;
+  renderer.domElement.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px) saturate(.7)` : '';
   $('round').textContent = `RUNDA ${game.round}/${ROUNDS}`;
   const s = Math.ceil(game.time);
   $('timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -320,8 +333,8 @@ function updateHud() {
   }
 }
 let helpPad = null;
-const HELP_KEYS = 'WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja / Shift garda · F + A/D/S unik · kółko zoom · Esc pauza';
-const HELP_PAD = 'LS ruch · X lewy prosty · Y prawy prosty · LB + X/Y sierpowe · RB + X/Y haki · RT garda · LT + LS unik · RS kamera · Menu pauza';
+const HELP_KEYS = 'WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja garda · Shift garda nisko · F + A/D/S unik · kółko zoom · Esc pauza';
+const HELP_PAD = 'LS ruch · X lewy prosty · Y prawy prosty · LB + X/Y sierpowe · RB + X/Y haki · RT garda · RT + LT garda nisko · LT + LS unik · RS kamera · Menu pauza';
 
 // ---------- loop ----------
 const clock = new THREE.Clock();

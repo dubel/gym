@@ -12,7 +12,11 @@
     .bars.left { left: 20px; } .bars.right { right: 20px; text-align: right; }
     .name { font-weight: 800; letter-spacing: .08em; font-size: 15px; margin-bottom: 4px; text-shadow: 0 1px 3px #000; }
     .bar { height: 16px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.35); border-radius: 3px; overflow: hidden; margin-bottom: 5px; }
-    .bar.st { height: 8px; }
+    .bar.st { height: 8px; position: relative; }
+    .bar.st::after { content: ''; position: absolute; top: 0; bottom: 0; right: 0; width: var(--lost, 0%); background: rgba(150,20,20,.75); }
+    .right .bar.st::after { right: auto; left: 0; }
+    .bar.stun { height: 4px; border: 0; background: rgba(0,0,0,.4); }
+    .stun .fill { background: #c07bff; width: 0; }
     .fill { height: 100%; width: 100%; transition: width .12s; }
     .hp .fill { background: linear-gradient(#ff5b5b, #c41d1d); }
     .st .fill { background: linear-gradient(#ffe066, #e0a800); }
@@ -37,18 +41,20 @@
       <div class="name" style="color:#7fb2ff">TY — NIEBIESKI</div>
       <div class="bar hp"><div class="fill" id="p-hp"></div></div>
       <div class="bar st"><div class="fill" id="p-st"></div></div>
+      <div class="bar stun"><div class="fill" id="p-stun"></div></div>
     </div>
     <div id="center"><div id="round">RUNDA 1/3</div><div id="timer">1:00</div></div>
     <div class="bars right">
       <div class="name" style="color:#ff8a8a">CZERWONY</div>
       <div class="bar hp"><div class="fill" id="o-hp"></div></div>
       <div class="bar st"><div class="fill" id="o-st"></div></div>
+      <div class="bar stun"><div class="fill" id="o-stun"></div></div>
     </div>
     <div id="msg"></div>
     <div id="sub"></div>
     <div id="feed"></div>
     <div id="credits">Modele: „BOXER 3”, „BOXER LIGHT 2” — PONCHIK; „Training Gym” — local.yany (Sketchfab, CC BY 4.0). Animacje: Mixamo.</div>
-    <div id="help">WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja / Shift garda · F + A/D/S unik · kółko zoom · Esc pauza</div>
+    <div id="help">WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja garda · Shift garda nisko · F + A/D/S unik · kółko zoom · Esc pauza</div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

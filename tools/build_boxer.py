@@ -25,6 +25,9 @@ def retarget(src, dst, name):
 
     Each dst bone takes src's armature-space motion (pose relative to src rest) applied to dst's rest,
     aligned by rest_turn; only the hips keep translation, scaled to dst's hip height.
+    The skins' rests differ from the clips' (legs splayed ~20 deg wider, forearms bent forward), so each
+    dst bone is first swung to point along src's rest bone; otherwise that difference stays in every
+    frame (knees out, crooked elbows).
     """
     act_src = src.animation_data.action
     f0, f1 = (int(x) for x in act_src.frame_range)
@@ -36,6 +39,14 @@ def retarget(src, dst, name):
     act = bpy.data.actions.new(name)
     dst.animation_data.action = act
     order = [b for b in dst.data.bones]  # bpy lists parents before children
+    offset = {}
+    for b in order:
+        if b.name not in src.data.bones:
+            continue
+        sb = src.data.bones[b.name]
+        rest = turn @ b.matrix_local
+        swing = rest.to_3x3().col[1].rotation_difference(sb.matrix_local.to_3x3().col[1]).to_matrix().to_4x4()
+        offset[b.name] = sb.matrix_local.inverted() @ swing @ rest
     for pb in dst.pose.bones:
         pb.rotation_mode = 'QUATERNION'
     for f in range(f0, f1 + 1):
@@ -44,8 +55,7 @@ def retarget(src, dst, name):
         for b in order:
             if b.name not in src.pose.bones:
                 continue
-            sb = src.data.bones[b.name]
-            want = src.pose.bones[b.name].matrix @ sb.matrix_local.inverted() @ turn @ b.matrix_local
+            want = src.pose.bones[b.name].matrix @ offset[b.name]
             if b.parent:
                 rel = b.parent.matrix_local.inverted() @ b.matrix_local
                 basis = rel.inverted() @ posed[b.parent.name].inverted() @ want

@@ -2,7 +2,7 @@
 //
 // Pad layout follows EA UFC / Fight Night conventions (standard Gamepad API mapping):
 //   LS move · X lead hand (jab) · Y rear hand (cross)
-//   LB + X/Y hooks · RB + X/Y uppercuts · RT hold guard · LT + LS left/right/back = slip / lean back
+//   LB + X/Y hooks · RB + X/Y uppercuts · RT hold guard (+ LT: low guard) · LT + LS left/right/back = slip / lean back
 //   RS horizontal nudges the camera, RS vertical zooms · Menu pause / rematch · A rematch
 const KEY_PUNCH = {
   KeyJ: 'jab', KeyK: 'cross',
@@ -86,9 +86,11 @@ export class Input {
     const len = Math.hypot(mx, my);
     inp.mx = len > 1 ? mx / len : mx;
     inp.my = len > 1 ? my / len : my;
-    inp.block = k.has('Space') || k.has('ShiftLeft') || this.mouseBlock || this.padBlock;
+    const lowKey = k.has('ShiftLeft') || k.has('ShiftRight');
+    inp.block = k.has('Space') || lowKey || this.mouseBlock || this.padBlock;
+    inp.low = lowKey || (this.padBlock && this.padSlip);
     // head movement: hold F / LT and pick a direction; the stick then dodges instead of walking
-    const slipHeld = k.has('KeyF') || this.padSlip;
+    const slipHeld = k.has('KeyF') || (this.padSlip && !this.padBlock);
     const dir = !slipHeld ? null : inp.mx > 0.5 ? 'right' : inp.mx < -0.5 ? 'left' : inp.my < -0.5 ? 'back' : null;
     inp.slip = dir && dir !== this.lastSlip ? dir : null;
     this.lastSlip = dir;
@@ -98,7 +100,7 @@ export class Input {
   }
 
   clear(inp) {
-    inp.mx = inp.my = 0; inp.block = false; inp.punch = null; inp.slip = null;
+    inp.mx = inp.my = 0; inp.block = false; inp.low = false; inp.punch = null; inp.slip = null;
     this.pending = null;
   }
 
