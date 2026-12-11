@@ -7,7 +7,14 @@ make status
 make build         # produkcyjny build do dist/
 ```
 
-Bez make: `npm install && npm run dev`.
+Bez make: `npm install && npm run dev`. Wersja online: https://dubel.dev/gym/ (deploy przy każdym pushu na `main`).
+
+## Tryby
+Menu na starcie (strzałki / W S + Enter, mysz albo krzyżak / lewa gałka + A):
+- **Sparing** — walka z AI na 3 rundy w ringu.
+- **Trening** — swobodne chodzenie po sali i bicie w worki. Z dala od worka ruch jest względem kamery (do przodu i w bok postać skręca w stronę ruchu, do kamery cofa się tyłem). Bliżej niż 1,5 m od worka postać ustawia się do niego jak do przeciwnika (ruch i krążenie jak w ringu), puszcza go na 2,1 m. Worek to wahadło fizyczne (35 kg) na łańcuchu z belki: proste odpychają, sierpowe pchają w bok i skręcają, haki głównie podbijają. Uderzenie w worek i brzęk łańcucha mają własne dźwięki.
+
+Esc / Menu w trakcie gry: pauza z wyjściem do menu głównego.
 
 ## Sterowanie
 Pad Xbox: każdy cios ma własny przycisk, lewa strona pada to lewa ręka (bumpery proste, triggery sierpowe, X/B haki); garda na A/Y, uniki prawą gałką.
@@ -23,13 +30,13 @@ Pad Xbox: każdy cios ma własny przycisk, lewa strona pada to lewa ręka (bumpe
 | Unik w lewo / w prawo / odchylenie | F + A / D / S | prawa gałka w lewo / w prawo / w dół |
 | Wstawanie po nokdaunie | wciskaj J / K / LPM | wciskaj przyciski ciosów |
 | Kamera | kółko myszy (zoom) | krzyżak: lewo/prawo odchylenie, góra/dół zoom |
-| Pauza | Esc / P | Menu |
-| Rewanż po walce | Enter | A / Menu |
+| Pauza / menu | Esc / P | Menu |
+| Rewanż po walce / wyjście do menu | Enter / Esc | A / B |
 
 Wibracje pada: trafienie gracza (mocne), blok, trafienie przeciwnika (lekkie).
 
 ## Dźwięk
-Syntetyzowany w Web Audio (`src/audio.js`), z panoramą względem kamery: zamach, wydech przy ciosie, trafienie w głowę/korpus, blok, pudło, kroki po ringu (czasem pisk butów), stęknięcie przy trafieniu, sapanie poniżej 45% staminy, gong.
+Syntetyzowany w Web Audio (`src/audio.js`), z panoramą względem kamery: zamach, wydech przy ciosie, trafienie w głowę/korpus, blok, pudło, kroki po ringu (czasem pisk butów), stęknięcie przy trafieniu, sapanie poniżej 45% staminy, gong, uderzenie w worek, brzęk łańcucha.
 
 ## Zasady
 - 3 rundy × 60 s, przerwa 4 s (+15 HP, pełna stamina). KO / TKO kończy walkę, inaczej decyzja na punkty (zadane obrażenia, +10 za nokdaun).

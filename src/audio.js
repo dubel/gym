@@ -108,6 +108,23 @@ export const sfx = {
     if (inhale) noise(b, { dur: 0.3, a: 0.12, gain: 0.07, type: 'bandpass', freq: 1900 * pitch, q: 1.2, sweep: 1.3 });
     else voice(b, { f0: 95 * pitch, dur: 0.32, gain: 0.025, f1: 500, f2: 1000, slide: 0.85, a: 0.05, breath: 2.5 });
   },
+  bag({ pan = 0, gain = 1, dmg = 8 } = {}) { // glove into a sand-filled heavy bag: deep, dull, short
+    const b = bus(gain, pan), k = Math.min(1.5, 0.45 + dmg / 12);
+    tone(b, { freq: 58, dur: 0.22, gain: 0.8 * k, slide: 0.55 });
+    noise(b, { dur: 0.1, gain: 0.7 * k, freq: 520, sweep: 0.35 });
+    noise(b, { dur: 0.03, gain: 0.25 * k, type: 'bandpass', freq: 1800, q: 0.8 });
+  },
+  chain({ pan = 0, gain = 1, k = 1 } = {}) { // links knocking together: a few short inharmonic clinks
+    const b = bus(gain * (0.35 + 0.65 * k), pan);
+    const n = 2 + Math.round(Math.random() * 3 * k);
+    for (let i = 0; i < n; i++) {
+      const delay = 0.02 + Math.random() * 0.16, f = 2400 + Math.random() * 2600;
+      for (const [m, g] of [[1, 0.05], [2.76, 0.025], [5.4, 0.012]]) {
+        tone(b, { freq: f * m, dur: 0.05 + Math.random() * 0.07, gain: g, type: 'sine', slide: 0.995, delay });
+      }
+      noise(b, { dur: 0.015, gain: 0.04, type: 'highpass', freq: 5000, delay });
+    }
+  },
   count() { // referee's count beat
     const b = bus(0.8);
     tone(b, { freq: 330, dur: 0.12, gain: 0.25, type: 'square', slide: 0.97 });

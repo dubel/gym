@@ -30,7 +30,8 @@ const SLIP_COST = 5;
 const SLIP_ANGLE = { left: -0.55, right: 0.55, back: 0.5 }; // rad of spine bend, spread over three bones
 const GETUP_SPEED = 2;
 // contact spheres (m)
-const GLOVE_R = 0.1, HEAD_R = 0.13, BODY_R = 0.17;
+export const GLOVE_R = 0.1;
+const HEAD_R = 0.13, BODY_R = 0.17;
 const DOWN_STATES = new Set(['down', 'ko', 'getup']);
 const GUARD_HOLD = 0.12;       // s into the block clip
 const LOW_GUARD_CRUNCH = 0.3;  // rad of forward spine bend that tucks the elbows over the body
@@ -39,11 +40,11 @@ const STUN_PER_DMG = 3.5;       // stun meter per point of clean head damage; 10
 const STUN_DECAY = 18;         // per second, from STUN_HOLD s after the last head shot
 const STUN_HOLD = 1.2;
 const STUN_TIME = 2.4;         // s of wobbling, defenceless
-const RING_MARGIN = 0.35;
+const RING_MARGIN = 0.35;      // m a falling body keeps from the ropes
 // Leg turns (rad, about each leg's hip-ankle axis so the knee follows the toe; + turns toward the left).
 // Mixamo's boxing stance points the rear (right) toe ~115 deg off the facing direction, nearly backwards;
 // the victory clip splays both feet ~60 deg out. Knockdown and getting up keep the clips' legs.
-const LEG_TURN = { fight: [0, 0.8], victory: [-0.6, 0.6], down: [0, 0] }; // [left, right]      // m a falling body keeps from the ropes
+const LEG_TURN = { fight: [0, 0.8], victory: [-0.6, 0.6], down: [0, 0] }; // [left, right]
 
 // Mixamo clips carry hip travel; the game moves the fighter root itself, so flatten it.
 function stripRootTravel(clip) {
@@ -197,16 +198,21 @@ export class Fighter {
     return _seg.closestPointToPoint(p, true, _o).distanceTo(p);
   }
 
-  // what the punching glove touches right now: 'guard' | 'head' | 'body' | null
-  contactWith(opp) {
-    if (opp.isDown()) return null;
-    const g = this.glove(this.info[this.move.clip].hand, _g);
-    const guard = opp.isGuarding();
-    if (guard && (opp.glove('Left', _o).distanceTo(g) < GLOVE_R * 2.2 || opp.glove('Right', _o).distanceTo(g) < GLOVE_R * 2.2)) return 'guard';
-    if (opp.headDistance(g) < GLOVE_R + HEAD_R) return guard && !opp.guardLow ? 'guard' : 'head';
-    if (!this.move.body) return null;
-    for (const b of [opp.chest, opp.belly]) {
-      if (b.getWorldPosition(_o).distanceTo(g) < GLOVE_R + BODY_R) return guard && opp.guardLow ? 'guard' : 'body';
+  // what the punching glove touches right now; the target decides (a fighter: 'guard' | 'head' | 'body',
+  // a bag: 'bag'), null = nothing yet
+  contactWith(target) {
+    return target.hitZone(this.glove(this.info[this.move.clip].hand, _g), this.move);
+  }
+
+  // a glove at g, thrown as move, touches this fighter where?
+  hitZone(g, move) {
+    if (this.isDown()) return null;
+    const guard = this.isGuarding();
+    if (guard && (this.glove('Left', _o).distanceTo(g) < GLOVE_R * 2.2 || this.glove('Right', _o).distanceTo(g) < GLOVE_R * 2.2)) return 'guard';
+    if (this.headDistance(g) < GLOVE_R + HEAD_R) return guard && !this.guardLow ? 'guard' : 'head';
+    if (!move.body) return null;
+    for (const b of [this.chest, this.belly]) {
+      if (b.getWorldPosition(_o).distanceTo(g) < GLOVE_R + BODY_R) return guard && this.guardLow ? 'guard' : 'body';
     }
     return null;
   }
@@ -350,6 +356,8 @@ export class Fighter {
     this.setState('victory');
   }
 
+  // opp: what the fighter squares up to and punches at: another Fighter, or any target with pos and
+  // hitZone(glove, move) (a punching bag, a point ahead while roaming the gym)
   update(dt, opp, onImpact) {
     const inp = this.input;
     this.stateTime += dt;

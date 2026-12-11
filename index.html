@@ -31,6 +31,17 @@
     #flash { position: absolute; inset: 0; box-shadow: inset 0 0 160px rgba(255,0,0,.9); opacity: 0; transition: opacity .25s; }
     #credits { position: absolute; bottom: 4px; right: 8px; font-size: 10px; opacity: .45; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 22px; background: #000; }
+    #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+            background: radial-gradient(ellipse at center, rgba(0,0,0,.35), rgba(0,0,0,.75)); }
+    #menu[hidden] { display: none; }
+    #menu-title { font-size: 72px; font-weight: 900; letter-spacing: .3em; margin: 0 0 18px .3em; text-shadow: 0 4px 16px #000; }
+    #menu-items { display: flex; flex-direction: column; gap: 10px; min-width: 280px; }
+    #menu button { font: 800 22px system-ui, sans-serif; letter-spacing: .18em; color: #fff; padding: 12px 24px; cursor: pointer;
+                   background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.25); border-radius: 6px; }
+    #menu button.sel { background: #c41d1d; border-color: #ff6b6b; }
+    #menu-hint { margin-top: 18px; font-size: 13px; opacity: .6; }
+    body[data-mode="menu"] #hud > :not(#credits) { display: none; }
+    body[data-mode="train"] .bars.right { display: none; }
   </style>
 </head>
 <body>
@@ -55,6 +66,11 @@
     <div id="feed"></div>
     <div id="credits">Modele: „BOXER 3”, „BOXER LIGHT 2” — PONCHIK; „Training Gym” — local.yany (Sketchfab, CC BY 4.0). Animacje: Mixamo.</div>
     <div id="help">WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja garda · Shift garda nisko · F + A/D/S unik · kółko zoom · Esc pauza</div>
+  </div>
+  <div id="menu" hidden>
+    <div id="menu-title"></div>
+    <div id="menu-items"></div>
+    <div id="menu-hint">↑ ↓ · Enter &nbsp;|&nbsp; pad: krzyżak · A</div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

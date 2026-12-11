@@ -4,6 +4,7 @@
 //   LS move · LB / RB jab / cross · LT / RT left / right hook · X / B left / right uppercut
 //   A hold guard · Y hold low guard · RS flick left / right / down = slip / slip / lean back
 //   D-pad left/right nudges the camera, up/down zooms · Menu pause / rematch · A rematch
+// Menus: d-pad or left stick up/down, A / Enter confirm, B back (keyboard: arrows or W/S, Enter, Esc).
 const KEY_PUNCH = {
   KeyJ: 'jab', KeyK: 'cross',
   KeyQ: 'hook_l', KeyE: 'hook_r', KeyU: 'hook_l', KeyI: 'hook_r',
@@ -26,7 +27,8 @@ export class Input {
     this.keys = new Set();
     this.mouseBlock = false;
     this.pending = null;
-    this.onAction = null; // 'confirm' | 'pause'
+    this.onAction = null; // 'confirm' | 'pause' | 'up' | 'down' | 'back'
+    this.stickNav = 0;
     this.pad = null;
     this.prev = [];
     this.stick = [0, 0];
@@ -42,6 +44,8 @@ export class Input {
       if (KEY_PUNCH[e.code]) this.pending = KEY_PUNCH[e.code];
       if (e.code === 'Enter') this.onAction?.('confirm');
       if (e.code === 'Escape' || e.code === 'KeyP') this.onAction?.('pause');
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') this.onAction?.('up');
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') this.onAction?.('down');
       if (e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -76,6 +80,12 @@ export class Input {
     for (const [b, punch] of PAD_PUNCH) if (hit(b)) this.pending = punch;
     if (hit(BTN.MENU)) this.onAction?.('pause');
     if (hit(BTN.A)) this.onAction?.('confirm');
+    if (hit(BTN.B)) this.onAction?.('back');
+    if (hit(BTN.UP)) this.onAction?.('up');
+    if (hit(BTN.DOWN)) this.onAction?.('down');
+    const nav = this.stick[1] < -0.6 ? -1 : this.stick[1] > 0.6 ? 1 : 0; // left stick as menu arrows
+    if (nav && nav !== this.stickNav) this.onAction?.(nav < 0 ? 'up' : 'down');
+    this.stickNav = nav;
 
     this.prev = p.buttons.map((_, i) => down(i));
   }
