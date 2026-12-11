@@ -53,12 +53,13 @@ scene.add(spot, spot.target);
 // ---------- loading ----------
 const manager = new THREE.LoadingManager();
 manager.onProgress = (_u, done, total) => { $('pct').textContent = `${Math.round((done / total) * 100)}%`; };
-const draco = new DRACOLoader(manager).setDecoderPath('/draco/');
+const BASE = import.meta.env.BASE_URL; // '/' in dev, the site's sub-path when deployed (dubel.dev/gym/)
+const draco = new DRACOLoader(manager).setDecoderPath(`${BASE}draco/`);
 const loader = new GLTFLoader(manager).setDRACOLoader(draco);
 const $ = (id) => document.getElementById(id);
 
 const [gymGltf, blueGltf, redGltf] = await Promise.all(
-  ['/assets/gym.glb', '/assets/boxer_blue.glb', '/assets/boxer_red.glb'].map((u) => loader.loadAsync(u)),
+  ['assets/gym.glb', 'assets/boxer_blue.glb', 'assets/boxer_red.glb'].map((u) => loader.loadAsync(BASE + u)),
 );
 
 // ---------- gym: collision + fade sets ----------
