@@ -104,6 +104,7 @@ function fighterSfx(name, f, data = {}) {
   if (name === 'swing') { sfx.swing({ ...at(f), power: data.power }); sfx.exhale(at(f)); }
   else if (name === 'hurt') sfx.hurt({ ...at(f), dmg: data.dmg });
   else if (name === 'step') sfx.step(at(f, 0.8));
+  else if (name === 'slip') sfx.swing({ ...at(f, 0.6), power: 0.6 });
 }
 player.onSfx = opp.onSfx = fighterSfx;
 
@@ -121,7 +122,9 @@ function updateBreathing(dt) {
 }
 
 // ---------- match flow ----------
-const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, winner: null, log: [], paused: false };
+const game = { phase: 'intro', t: 0, round: 1, time: ROUND_TIME, score: { p: 0, o: 0 }, hitStop: 0, winner: null, log: [], paused: false,
+  kd: { p: 0, o: 0 }, kdRound: { p: 0, o: 0 }, downed: null, count: 0, mash: 0, need: 0, aiRise: 0, how: 'KO' };
+const side = (f) => (f === player ? 'p' : 'o');
 const msg = (m, s = '') => { $('msg').textContent = m; $('sub').textContent = s; };
 
 function placeFighters() {
@@ -131,6 +134,7 @@ function placeFighters() {
 
 function startRound() {
   const hp = [player.hp, opp.hp];
+  game.kdRound = { p: 0, o: 0 };
   placeFighters();
   if (game.round > 1) { player.hp = Math.min(100, hp[0] + 15); opp.hp = Math.min(100, hp[1] + 15); }
   ai.reset();
@@ -140,7 +144,7 @@ function startRound() {
 }
 
 function newMatch() {
-  game.round = 1; game.score = { p: 0, o: 0 }; game.winner = null;
+  game.round = 1; game.score = { p: 0, o: 0 }; game.winner = null; game.kd = { p: 0, o: 0 };
   startRound();
 }
 
@@ -161,21 +165,21 @@ function feed(text, color) {
   if (game.log.length > 20) game.log.shift();
 }
 
-// attacker's punch reaches its impact frame
-function resolveHit(att, def, move) {
-  if (def.state === 'ko' || game.phase !== 'fight') return;
-  const to = new THREE.Vector3().subVectors(def.pos, att.pos).setY(0);
-  const dist = to.length();
-  const angle = att.forward().angleTo(to.normalize());
+// attacker's punch window resolved: zone is what the glove touched ('guard' | 'head' | 'body'), null = miss
+function resolveHit(att, def, move, zone) {
+  if (def.isDown() || game.phase !== 'fight') return;
   const label = move.label.toUpperCase();
-  if (dist > move.reach || angle > 0.7) {
+  if (!zone) {
     sfx.whoosh(at(att)); att.st = Math.max(0, att.st - 3);
-    if (att === player) feed(`${label} — pudło`, '#aaa');
+    if (def.slipping) {
+      def.evadeT = 0.8;
+      feed(def === player ? `UNIK — kontruj!` : `${label} — unik`, def === player ? '#7dffb0' : '#aaa');
+    } else if (att === player) feed(`${label} — pudło`, '#aaa');
     return;
   }
 
   let dmg = move.dmg * att.power;
-  if (def.isGuarding()) {
+  if (zone === 'guard') {
     dmg *= move.pierce;
     def.st = Math.max(0, def.st - move.cost * 0.7);
     def.blockImpact(att, move);
@@ -183,21 +187,70 @@ function resolveHit(att, def, move) {
     sfx.block(at(def));
     if (def === player) { rig.shake(0.03); input.rumble(0.25, 0.2, 80); }
     feed(`${label} — blok`, '#9cf');
+    if (def.hp <= 0) def.fall(att);
   } else {
-    const counter = def.state === 'punch' && !def.impactDone;
-    if (counter) dmg *= 1.3;
+    const counter = (def.state === 'punch' && !def.impactDone) || att.evadeT > 0;
+    if (counter) dmg *= att.evadeT > 0 ? 1.5 : 1.3;
+    att.evadeT = 0;
+    if (zone === 'body') def.st = Math.max(0, def.st - dmg * 0.8); // body work drains the tank
     feed(`${label}${counter ? ' (kontra)' : ''} — ${dmg.toFixed(0)}`, att === player ? '#ffd24d' : '#ff6b6b');
-    def.takeHit(dmg, move, att);
-    sfx.hit({ ...at(def), dmg, body: move.react === 'hit_body' });
+    def.takeHit(dmg, zone === 'body' ? 'hit_body' : 'hit_head', att);
+    sfx.hit({ ...at(def), dmg, body: zone === 'body' });
     if (def === player) input.rumble(0.5 + dmg * 0.03, 0.5, 160);
     else if (att === player) input.rumble(0.15, 0.35, 70);
     game.hitStop = 0.05 + dmg * 0.004;
     rig.shake(def === player ? 0.12 : 0.05);
     if (def === player) { $('flash').style.opacity = 1; setTimeout(() => ($('flash').style.opacity = 0), 120); }
   }
-  game.score[att === player ? 'p' : 'o'] += dmg;
-  if (def.hp <= 0 && def.state !== 'ko') def.knockout(att);
-  if (def.state === 'ko') { sfx.ko(); game.phase = 'ko'; game.t = 0; msg('NOKAUT!'); }
+  game.score[side(att)] += dmg;
+  if (def.state === 'down') knockdown(def);
+}
+
+// ---------- knockdowns: referee counts, the downed fighter mashes punch buttons to rise ----------
+function knockdown(def) {
+  const s = side(def);
+  game.kd[s]++; game.kdRound[s]++;
+  game.score[s === 'p' ? 'o' : 'p'] += 10;
+  sfx.ko(); rig.shake(0.2);
+  if (def === player) input.rumble(1, 1, 500);
+  if (game.kdRound[s] >= 3) return endByKO(def, 'TKO');
+  Object.assign(game, { phase: 'count', t: 0, count: 0, downed: def, mash: 0, need: 6 + 6 * game.kd[s] });
+  // the AI rises at a random count, and stays down more often after each knockdown
+  game.aiRise = Math.random() < [0, 0.1, 0.45][Math.min(2, game.kd[s] - 1)] ? 99 : 3 + Math.floor(Math.random() * 5);
+  msg('NOKDAUN!');
+}
+
+function endByKO(def, how) {
+  def.stayDown();
+  game.phase = 'ko'; game.t = 0; game.how = how;
+  msg(how === 'TKO' ? 'TKO!' : 'NOKAUT!');
+}
+
+function updateCount() {
+  const d = game.downed;
+  if (d.state === 'down') {
+    const c = Math.floor((game.t - 0.6) / 0.9) + 1; // referee: one count every 0.9 s
+    if (c > game.count && c >= 1) {
+      game.count = c;
+      sfx.count();
+      if (c >= 10) return endByKO(d, 'KO');
+    }
+    const bar = Math.min(10, Math.round((game.mash / game.need) * 10));
+    if (game.count >= 1) {
+      msg(String(game.count), d === player
+        ? `${input.hasPad ? 'X / Y' : 'J / K / LPM'} — wstawaj!  ${'▮'.repeat(bar)}${'▯'.repeat(10 - bar)}`
+        : '');
+    }
+    const rise = d === player ? game.mash >= game.need : game.count >= game.aiRise;
+    if (rise) {
+      d.standUp(Math.max(15, 50 - 12 * game.kd[side(d)]));
+      msg(String(game.count), 'wstaje…');
+    }
+  } else if (d.state === 'free') {
+    game.phase = 'fight'; game.t = 0;
+    msg('WALCZ!'); sfx.bell(1);
+    setTimeout(() => { if (game.phase === 'fight' && $('msg').textContent === 'WALCZ!') msg(''); }, 900);
+  }
 }
 
 function updateGame(dt) {
@@ -223,8 +276,11 @@ function updateGame(dt) {
         }
       }
       break;
+    case 'count':
+      updateCount();
+      break;
     case 'ko':
-      if (game.t > 2) finish(player.state === 'ko' ? opp : player, 'KO');
+      if (game.t > 2.5) finish(player.state === 'ko' ? opp : player, game.how);
       break;
   }
 }
@@ -240,12 +296,12 @@ input.onAction = (a) => {
 function constrain() {
   const d = new THREE.Vector3().subVectors(opp.pos, player.pos).setY(0);
   const len = d.length();
-  if (len < MIN_GAP && len > 1e-4) {
+  if (len < MIN_GAP && len > 1e-4 && !player.isDown() && !opp.isDown()) {
     const push = d.multiplyScalar((MIN_GAP - len) / len / 2);
     opp.pos.add(push); player.pos.sub(push);
   }
   for (const f of [player, opp]) {
-    if (f.state === 'ko') continue; // a knocked-out fighter may fall into the ropes
+    if (f.isDown()) continue; // a falling fighter may land on the ropes
     f.pos.x = THREE.MathUtils.clamp(f.pos.x, RING.cx - RING.half, RING.cx + RING.half);
     f.pos.z = THREE.MathUtils.clamp(f.pos.z, RING.cz - RING.half, RING.cz + RING.half);
     f.pos.y = floorY;
@@ -264,11 +320,12 @@ function updateHud() {
   }
 }
 let helpPad = null;
-const HELP_KEYS = 'WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja / Shift garda · kółko zoom · Esc pauza';
-const HELP_PAD = 'LS ruch · X lewy prosty · Y prawy prosty · LB + X/Y sierpowe · RB + X/Y haki · RT garda · RS kamera · Menu pauza';
+const HELP_KEYS = 'WASD ruch · LPM / J lewy prosty · PPM / K prawy prosty · Q / E sierpowe · Z / C haki · Spacja / Shift garda · F + A/D/S unik · kółko zoom · Esc pauza';
+const HELP_PAD = 'LS ruch · X lewy prosty · Y prawy prosty · LB + X/Y sierpowe · RB + X/Y haki · RT garda · LT + LS unik · RS kamera · Menu pauza';
 
 // ---------- loop ----------
 const clock = new THREE.Clock();
+const mashInput = {};
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   input.poll();
@@ -277,7 +334,10 @@ function frame() {
   if (game.hitStop > 0) { game.hitStop -= dt; sim = dt * 0.08; }
 
   if (game.phase === 'fight') { input.apply(player.input); ai.update(sim); }
-  else { input.clear(player.input); input.clear(opp.input); }
+  else {
+    if (game.phase === 'count' && game.downed === player) { input.apply(mashInput); if (mashInput.punch) game.mash++; }
+    input.clear(player.input); input.clear(opp.input);
+  }
 
   player.update(sim, opp, resolveHit);
   opp.update(sim, player, resolveHit);

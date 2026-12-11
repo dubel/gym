@@ -2,7 +2,7 @@
 //
 // Pad layout follows EA UFC / Fight Night conventions (standard Gamepad API mapping):
 //   LS move · X lead hand (jab) · Y rear hand (cross)
-//   LB + X/Y hooks · RB + X/Y uppercuts · RT (or LT) hold guard
+//   LB + X/Y hooks · RB + X/Y uppercuts · RT hold guard · LT + LS left/right/back = slip / lean back
 //   RS horizontal nudges the camera, RS vertical zooms · Menu pause / rematch · A rematch
 const KEY_PUNCH = {
   KeyJ: 'jab', KeyK: 'cross',
@@ -29,6 +29,8 @@ export class Input {
     this.prev = [];
     this.stick = [0, 0];
     this.padBlock = false;
+    this.padSlip = false;
+    this.lastSlip = null;
     this.camYaw = 0;  // -1..1 from right stick
     this.camZoom = 0; // -1..1 from right stick
     addEventListener('keydown', (e) => {
@@ -56,14 +58,15 @@ export class Input {
   poll() {
     this.pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected) ?? null;
     const p = this.pad;
-    if (!p) { this.stick = [0, 0]; this.padBlock = false; this.camYaw = this.camZoom = 0; return; }
+    if (!p) { this.stick = [0, 0]; this.padBlock = this.padSlip = false; this.camYaw = this.camZoom = 0; return; }
     const down = (i) => !!p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.3);
     const hit = (i) => down(i) && !this.prev[i];
 
     this.stick = deadzone(p.axes[0] ?? 0, p.axes[1] ?? 0);
     const [rx, ry] = deadzone(p.axes[2] ?? 0, p.axes[3] ?? 0);
     this.camYaw = rx; this.camZoom = ry;
-    this.padBlock = down(BTN.RT) || down(BTN.LT);
+    this.padBlock = down(BTN.RT);
+    this.padSlip = down(BTN.LT);
 
     const mod = down(BTN.LB) ? 'hook' : down(BTN.RB) ? 'upper' : null;
     if (hit(BTN.X)) this.pending = mod ? `${mod}_l` : 'jab';
@@ -84,12 +87,18 @@ export class Input {
     inp.mx = len > 1 ? mx / len : mx;
     inp.my = len > 1 ? my / len : my;
     inp.block = k.has('Space') || k.has('ShiftLeft') || this.mouseBlock || this.padBlock;
+    // head movement: hold F / LT and pick a direction; the stick then dodges instead of walking
+    const slipHeld = k.has('KeyF') || this.padSlip;
+    const dir = !slipHeld ? null : inp.mx > 0.5 ? 'right' : inp.mx < -0.5 ? 'left' : inp.my < -0.5 ? 'back' : null;
+    inp.slip = dir && dir !== this.lastSlip ? dir : null;
+    this.lastSlip = dir;
+    if (slipHeld) inp.mx = inp.my = 0;
     inp.punch = this.pending;
     this.pending = null;
   }
 
   clear(inp) {
-    inp.mx = inp.my = 0; inp.block = false; inp.punch = null;
+    inp.mx = inp.my = 0; inp.block = false; inp.punch = null; inp.slip = null;
     this.pending = null;
   }
 

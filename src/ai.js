@@ -24,6 +24,7 @@ export class AIController {
     const me = this.me, opp = this.opp, inp = me.input;
     const dist = Math.hypot(opp.pos.x - me.pos.x, opp.pos.z - me.pos.z);
     inp.punch = null;
+    inp.slip = null;
     this.cooldown -= dt;
     this.blockT -= dt;
     this.strafeT -= dt;
@@ -32,8 +33,14 @@ export class AIController {
     // read the player's punch once, early in its wind-up
     if (opp.state === 'punch' && opp.punchId !== this.seenPunch && !opp.impactDone) {
       this.seenPunch = opp.punchId;
-      const guardChance = me.st > 15 ? 0.45 : 0.15;
-      if (me.canAct() && Math.random() < guardChance) { this.blockT = 0.45 + Math.random() * 0.3; this.combo = []; }
+      const guardChance = me.st > 15 ? 0.4 : 0.15;
+      const slipChance = me.st > 15 ? 0.2 : 0;
+      const r = Math.random();
+      if (me.canAct() && r < guardChance) { this.blockT = 0.45 + Math.random() * 0.3; this.combo = []; }
+      else if (me.canAct() && r < guardChance + slipChance) {
+        inp.slip = ['left', 'right', 'back'][(Math.random() * 3) | 0];
+        this.combo = [];
+      }
     }
 
     const gassed = me.st < 22;
@@ -41,12 +48,15 @@ export class AIController {
     inp.block = this.blockT > 0;
 
     // footwork
-    const ideal = gassed ? 1.7 : 1.1;
+    const ideal = gassed ? 1.7 : 0.95;
     inp.my = dist > ideal + 0.15 ? 1 : dist < ideal - 0.2 ? -0.7 : 0;
     inp.mx = this.strafe * (gassed ? 0.8 : 0.45);
 
+    // a slipped punch leaves the player open: counter at once
+    if (me.evadeT > 0 && me.canAct() && dist < 1.4) { inp.punch = Math.random() < 0.5 ? 'cross' : 'hook_r'; return; }
+
     // offense
-    if (!inp.block && !gassed && dist < 1.4) {
+    if (!inp.block && !gassed && dist < 1.2) {
       if (this.combo.length === 0 && this.cooldown <= 0) {
         this.combo = [...COMBOS[(Math.random() * COMBOS.length) | 0]];
         this.cooldown = 0.9 + Math.random() * 1.4;

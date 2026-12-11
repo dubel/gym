@@ -1,24 +1,33 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-// Punch table. reach: max centre-to-centre distance (m) at impact; pierce: share of damage that gets through a guard.
+// Punch table. Hits are decided by glove contact (see contactWith): straights and hooks only land on the head,
+// uppercuts (body: true) on the torso or the chin. pierce: share of damage that gets through a guard.
 export const MOVES = {
-  jab:     { clip: 'jab',     dmg: 5,  cost: 7,  reach: 1.35, speed: 1.5,  pierce: 0.15, react: 'hit_head', label: 'lewy prosty' },
-  cross:   { clip: 'cross',   dmg: 9,  cost: 12, reach: 1.35, speed: 1.35, pierce: 0.15, react: 'hit_head', label: 'prawy prosty' },
-  hook_l:  { clip: 'hook_l',  dmg: 11, cost: 15, reach: 1.1,  speed: 1.3,  pierce: 0.35, react: 'hit_head', label: 'lewy sierpowy' },
-  hook_r:  { clip: 'hook_r',  dmg: 12, cost: 16, reach: 1.1,  speed: 1.25, pierce: 0.35, react: 'hit_head', label: 'prawy sierpowy' },
-  upper_l: { clip: 'upper_l', dmg: 12, cost: 17, reach: 1.0,  speed: 1.3,  pierce: 0.5,  react: 'hit_body', label: 'lewy hak' },
-  upper_r: { clip: 'upper_r', dmg: 14, cost: 18, reach: 1.0,  speed: 1.25, pierce: 0.5,  react: 'hit_body', label: 'prawy hak' },
+  jab:     { clip: 'jab',     dmg: 5,  cost: 7,  speed: 1.5,  pierce: 0.15, label: 'lewy prosty' },
+  cross:   { clip: 'cross',   dmg: 9,  cost: 12, speed: 1.35, pierce: 0.15, label: 'prawy prosty' },
+  hook_l:  { clip: 'hook_l',  dmg: 11, cost: 15, speed: 1.3,  pierce: 0.35, label: 'lewy sierpowy' },
+  hook_r:  { clip: 'hook_r',  dmg: 12, cost: 16, speed: 1.25, pierce: 0.35, label: 'prawy sierpowy' },
+  upper_l: { clip: 'upper_l', body: true, dmg: 12, cost: 17, speed: 1.3,  pierce: 0.5,  label: 'lewy hak' },
+  upper_r: { clip: 'upper_r', body: true, dmg: 14, cost: 18, speed: 1.25, pierce: 0.5,  label: 'prawy hak' },
 };
 
 const RECOVERY = 0.22;      // s after impact before the next action
 const COMBO_WINDOW = 0.08;  // s after impact from which a queued punch fires
 const LAYER_FADE = 0.12;    // s overlay cross-fade
+const PUNCH_FADE_OUT = 0.4; // punches lunge the hips forward: ease back instead of snapping
 const HIT_STUN = 0.5;
 const WALK_SPEED = 1.5;     // m/s
 const STRAFE_SPEED = 1.25;
 const SIDE_CLIP = { right: 'walk_side_a', left: 'walk_side_b' };
-const KEEP_ROOT_MOTION = new Set(['ko', 'victory']);
+const KEEP_ROOT_MOTION = new Set(['ko', 'victory', 'getup', 'jab', 'cross', 'hook_l', 'hook_r', 'upper_l', 'upper_r']);
+const SLIP_TIME = 0.5;      // s for a full slip / lean-back and return
+const SLIP_COST = 5;
+const SLIP_ANGLE = { left: -0.55, right: 0.55, back: 0.5 }; // rad of spine bend, spread over three bones
+const GETUP_SPEED = 2;
+// contact spheres (m)
+const GLOVE_R = 0.1, HEAD_R = 0.13, BODY_R = 0.17;
+const DOWN_STATES = new Set(['down', 'ko', 'getup']);
 
 // Mixamo clips carry hip travel; the game moves the fighter root itself, so flatten it.
 function stripRootTravel(clip) {
@@ -31,7 +40,8 @@ function stripRootTravel(clip) {
   }
 }
 
-// Sample each clip once on a throwaway rig: impact = max hand extension, guard = hands highest.
+// Sample each clip once on a throwaway rig: punching hand = the one that extends most,
+// impact = that glove furthest forward (hip lunge included), guard = hands highest.
 function analyze(scene, clips) {
   const rig = SkeletonUtils.clone(scene);
   const mixer = new THREE.AnimationMixer(rig);
@@ -42,18 +52,22 @@ function analyze(scene, clips) {
   const info = {};
   for (const clip of clips) {
     const act = mixer.clipAction(clip).play();
-    let ext = -1, impact = 0, hy = -1e9, handsUp = 0;
+    let hy = -1e9, handsUp = 0, extL = 0, extR = 0;
+    const samples = [];
     for (let t = 0; t <= clip.duration * 0.7; t += 1 / 60) {
       mixer.setTime(t);
       rig.updateMatrixWorld(true);
       lh.getWorldPosition(a); rh.getWorldPosition(b); chest.getWorldPosition(c);
-      const e = Math.max(a.distanceTo(c), b.distanceTo(c));
-      if (e > ext) { ext = e; impact = t; }
+      extL = Math.max(extL, a.distanceTo(c)); extR = Math.max(extR, b.distanceTo(c));
+      samples.push([t, a.z, b.z]); // the rig faces +Z
       const y = (a.y + b.y) / 2 - c.y;
       if (y > hy) { hy = y; handsUp = t; }
     }
     act.stop();
-    info[clip.name] = { impact, handsUp };
+    const hand = extL > extR ? 'Left' : 'Right';
+    const k = hand === 'Left' ? 1 : 2;
+    const impact = samples.reduce((m, s) => (s[k] > m[k] ? s : m))[0];
+    info[clip.name] = { impact, handsUp, hand };
   }
   return info;
 }
@@ -87,8 +101,15 @@ export class Fighter {
     for (const a of this.base) a.play().setEffectiveWeight(0);
     this.layers = new Map(); // overlay action -> { w, target }
 
-    this.head = this.model.getObjectByName('mixamorigHead');
-    this.input = { mx: 0, my: 0, block: false, punch: null };
+    const bone = (n) => this.model.getObjectByName(`mixamorig${n}`);
+    this.head = bone('Head');
+    this.neck = bone('Neck');
+    this.hips = bone('Hips');
+    this.chest = bone('Spine2');
+    this.belly = bone('Spine');
+    this.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
+    this.arms = { Left: [bone('LeftHand'), bone('LeftForeArm')], Right: [bone('RightHand'), bone('RightForeArm')] };
+    this.input = { mx: 0, my: 0, block: false, punch: null, slip: null };
     this.onSfx = null; // (name, fighter, data) -> plays a positioned sound
     this.stepDist = 0;
     this.reset(new THREE.Vector3(), 0);
@@ -105,6 +126,8 @@ export class Fighter {
     this.state = 'free';
     this.stateTime = 0;
     this.move = null; this.queued = null; this.impactDone = false; this.punchId = 0;
+    this.evadeT = 0; // > 0: just slipped a punch, the next one lands as a counter
+    this.sinceSlip = 9;
     for (const a of this.layers.keys()) a.stop();
     this.layers.clear();
     this.input.punch = null;
@@ -116,12 +139,51 @@ export class Fighter {
 
   headPos(out = new THREE.Vector3()) { return this.head.getWorldPosition(out); }
 
+  // a punch that misses in this window counts as slipped
+  get slipping() { return this.sinceSlip < SLIP_TIME + 0.3; }
+
+  isDown() { return DOWN_STATES.has(this.state); }
+
+  // glove centre: a little past the wrist along the forearm
+  glove(side, out) {
+    const [hand, fore] = this.arms[side];
+    hand.getWorldPosition(out);
+    return out.addScaledVector(_d.subVectors(out, fore.getWorldPosition(_d)).normalize(), 0.07);
+  }
+
+  headCenter(out) {
+    this.head.getWorldPosition(out);
+    return out.addScaledVector(_d.subVectors(out, this.neck.getWorldPosition(_d)).normalize(), 0.09);
+  }
+
+  // distance from p to the head hitbox: a capsule from the top of the chest to the crown, so shots
+  // at the chin and a taller opponent's jaw count
+  headDistance(p) {
+    this.chest.getWorldPosition(_seg.start);
+    this.headCenter(_seg.end);
+    return _seg.closestPointToPoint(p, true, _o).distanceTo(p);
+  }
+
+  // what the punching glove touches right now: 'guard' | 'head' | 'body' | null
+  contactWith(opp) {
+    if (opp.isDown()) return null;
+    const g = this.glove(this.info[this.move.clip].hand, _g);
+    const guard = opp.isGuarding();
+    if (guard && (opp.glove('Left', _o).distanceTo(g) < GLOVE_R * 2.2 || opp.glove('Right', _o).distanceTo(g) < GLOVE_R * 2.2)) return 'guard';
+    if (opp.headDistance(g) < GLOVE_R + HEAD_R) return guard ? 'guard' : 'head';
+    if (!this.move.body) return null;
+    for (const b of [opp.chest, opp.belly]) {
+      if (b.getWorldPosition(_o).distanceTo(g) < GLOVE_R + BODY_R) return guard ? 'guard' : 'body';
+    }
+    return null;
+  }
+
   isGuarding() { return this.state === 'block' && this.st > 0 && this.stateTime > 0.06; }
 
   canAct() { return this.state === 'free' || this.state === 'block'; }
 
   // ---- overlay layers (punch, block, reactions) blended over locomotion ----
-  playLayer(name, { speed = 1, once = true, time = 0 } = {}) {
+  playLayer(name, { speed = 1, once = true, time = 0, fadeOut = LAYER_FADE } = {}) {
     const act = this.actions[name];
     for (const l of this.layers.values()) l.target = 0;
     act.reset();
@@ -131,6 +193,7 @@ export class Fighter {
     act.setEffectiveTimeScale(speed).play();
     const l = this.layers.get(act) ?? { w: 0, target: 1 };
     l.target = 1;
+    l.fadeOut = fadeOut;
     this.layers.set(act, l);
     return act;
   }
@@ -138,6 +201,17 @@ export class Fighter {
   releaseLayers() { for (const l of this.layers.values()) l.target = 0; }
 
   setState(s) { this.state = s; this.stateTime = 0; }
+
+  startSlip(dir) {
+    if (this.st < SLIP_COST) return false;
+    this.st -= SLIP_COST;
+    this.slipDir = dir;
+    this.sinceSlip = 0;
+    this.releaseLayers();
+    this.setState('slip');
+    this.onSfx?.('slip', this);
+    return true;
+  }
 
   startPunch(key) {
     const m = MOVES[key];
@@ -152,18 +226,18 @@ export class Fighter {
     this.impactDone = false;
     this.queued = null;
     this.punchId++;
-    this.playLayer(m.clip, { speed: this.speed });
+    this.playLayer(m.clip, { speed: this.speed, fadeOut: PUNCH_FADE_OUT });
     this.setState('punch');
     this.onSfx?.('swing', this, { power: m.dmg / 10 });
     return true;
   }
 
-  takeHit(dmg, move, from) {
+  takeHit(dmg, react, from) {
     this.hp = Math.max(0, this.hp - dmg);
     this.onSfx?.('hurt', this, { dmg });
-    if (this.hp <= 0) return this.knockout(from);
+    if (this.hp <= 0) return this.fall(from);
     this.move = null; this.queued = null;
-    this.playLayer(move.react, { speed: 1.25 });
+    this.playLayer(react, { speed: 1.25 });
     this.setState('hit');
     from.forward(this.knock).multiplyScalar(1.2 + dmg * 0.08);
   }
@@ -172,11 +246,35 @@ export class Fighter {
     from.forward(this.knock).multiplyScalar(0.5 + move.dmg * 0.03);
   }
 
-  knockout(from) {
+  // knocked down: lies there while the count runs (state 'down'); stayDown() makes it final
+  fall(from) {
     this.move = null; this.queued = null;
     this.playLayer('ko', { speed: 1 });
-    this.setState('ko');
+    this.setState('down');
     if (from) from.forward(this.knock).multiplyScalar(1.0);
+  }
+
+  stayDown() { this.setState('ko'); }
+
+  standUp(hp) {
+    this.hp = hp;
+    this.knock.set(0, 0, 0); this.vel.set(0, 0, 0);
+    this.switchKeepingHips('getup', { speed: GETUP_SPEED });
+    this.setState('getup');
+  }
+
+  // Instant layer switch that keeps the hips where they are: root-motion clips (ko, getup) leave
+  // the body away from the root, so move the root by the difference instead of letting it pop.
+  switchKeepingHips(name, opts) {
+    const before = this.hips.getWorldPosition(_a);
+    for (const act of this.layers.keys()) act.stop();
+    this.layers.clear();
+    if (name) this.layers.get(this.playLayer(name, opts)).w = 1;
+    this.blend(0);
+    this.mixer.update(0);
+    const after = this.hips.getWorldPosition(_b);
+    this.pos.x += before.x - after.x;
+    this.pos.z += before.z - after.z;
   }
 
   celebrate() {
@@ -188,8 +286,12 @@ export class Fighter {
     const inp = this.input;
     this.stateTime += dt;
 
-    // always square up to the opponent
-    if (this.state !== 'ko') {
+    this.evadeT = Math.max(0, this.evadeT - dt);
+    this.sinceSlip += dt;
+
+    // always square up to the opponent, except once a punch is committed: it flies where it was aimed
+    const committed = this.state === 'punch' && this.stateTime > 0.08;
+    if (!this.isDown() && !committed) {
       const dx = opp.pos.x - this.pos.x, dz = opp.pos.z - this.pos.z;
       this.yaw = dampAngle(this.yaw, Math.atan2(dx, dz), 10, dt);
     }
@@ -198,14 +300,19 @@ export class Fighter {
       case 'free':
       case 'block':
         if (inp.punch && this.startPunch(inp.punch)) break;
+        if (inp.slip && this.startSlip(inp.slip)) break;
         if (inp.block && this.state === 'free') { this.setState('block'); this.playLayer('block', { speed: 1.6 }); }
         else if (!inp.block && this.state === 'block') { this.setState('free'); this.releaseLayers(); }
         break;
       case 'punch':
         if (inp.punch) this.queued = inp.punch;
-        if (!this.impactDone && this.stateTime >= this.impactT) {
-          this.impactDone = true;
-          onImpact(this, opp, this.move);
+        // active window: from mid wind-up until just past full extension; first glove contact decides
+        if (!this.impactDone && this.stateTime >= this.impactT * 0.5) {
+          const zone = this.contactWith(opp);
+          if (zone || this.stateTime >= this.impactT + 0.08) {
+            this.impactDone = true;
+            onImpact(this, opp, this.move, zone);
+          }
         }
         if (this.impactDone && this.queued && this.stateTime >= this.impactT + COMBO_WINDOW) {
           const q = this.queued; this.queued = null;
@@ -220,8 +327,14 @@ export class Fighter {
       case 'hit':
         if (this.stateTime >= HIT_STUN) { this.setState('free'); this.releaseLayers(); }
         break;
+      case 'slip':
+        if (this.stateTime >= SLIP_TIME) this.setState('free');
+        break;
+      case 'getup':
+        if (this.stateTime >= this.clips.getup.duration / GETUP_SPEED) { this.switchKeepingHips(null); this.setState('free'); }
+        break;
     }
-    inp.punch = null;
+    inp.punch = null; inp.slip = null;
 
     // hold the guard pose at its highest frame
     const blockAct = this.actions.block;
@@ -234,6 +347,10 @@ export class Fighter {
     const want = _v.set(0, 0, 0);
     if (mobile) {
       want.addScaledVector(f, inp.my * WALK_SPEED * slow).addScaledVector(r, inp.mx * STRAFE_SPEED * slow);
+    } else if (this.state === 'slip' && this.stateTime < 0.25) {
+      // the slip carries the whole body a short step off the punch line
+      if (this.slipDir === 'back') want.addScaledVector(f, -2.2);
+      else want.addScaledVector(r, this.slipDir === 'right' ? 1.4 : -1.4);
     }
     this.vel.lerp(want, 1 - Math.exp(-12 * dt));
     this.knock.multiplyScalar(Math.exp(-6 * dt));
@@ -249,12 +366,31 @@ export class Fighter {
 
     this.blend(dt);
     this.mixer.update(dt);
+    this.applySlip();
+  }
+
+  // procedural head movement: bend the spine sideways (slip) or backwards (lean back) on top of the clip
+  applySlip() {
+    if (this.state !== 'slip') return;
+    const t = this.stateTime / SLIP_TIME;
+    const w = t < 0.25 ? t / 0.25 : t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
+    const e = w * w * (3 - 2 * w);
+    const f = this.forward(_f);
+    const axis = this.slipDir === 'back' ? _r.set(-f.z, 0, f.x) : f;
+    _q.setFromAxisAngle(axis, (SLIP_ANGLE[this.slipDir] * e) / this.spine.length);
+    for (const b of this.spine) {
+      b.parent.getWorldQuaternion(_pq);
+      // world-space rotation R applied to a bone: local' = P^-1 R P local
+      _lq.copy(_pq).invert().multiply(_q).multiply(_pq);
+      b.quaternion.premultiply(_lq);
+      b.updateMatrixWorld(true);
+    }
   }
 
   blend(dt) {
     let sum = 0;
     for (const [act, l] of this.layers) {
-      const step = dt / LAYER_FADE;
+      const step = dt / (l.target > l.w ? LAYER_FADE : l.fadeOut);
       l.w = l.target > l.w ? Math.min(l.target, l.w + step) : Math.max(l.target, l.w - step);
       if (l.w === 0 && l.target === 0) { act.stop(); this.layers.delete(act); continue; }
       sum += l.w;
@@ -277,4 +413,7 @@ export class Fighter {
   }
 }
 
-const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3(), _d = new THREE.Vector3();
+const _g = new THREE.Vector3(), _o = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
+const _seg = new THREE.Line3();
+const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _lq = new THREE.Quaternion();

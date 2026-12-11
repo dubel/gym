@@ -108,6 +108,11 @@ export const sfx = {
     if (inhale) noise(b, { dur: 0.3, a: 0.12, gain: 0.07, type: 'bandpass', freq: 1900 * pitch, q: 1.2, sweep: 1.3 });
     else voice(b, { f0: 95 * pitch, dur: 0.32, gain: 0.025, f1: 500, f2: 1000, slide: 0.85, a: 0.05, breath: 2.5 });
   },
+  count() { // referee's count beat
+    const b = bus(0.8);
+    tone(b, { freq: 330, dur: 0.12, gain: 0.25, type: 'square', slide: 0.97 });
+    noise(b, { dur: 0.05, gain: 0.3, freq: 600 });
+  },
   bell(times = 1) {
     for (let i = 0; i < times; i++) setTimeout(() => {
       const b = bus(1);
