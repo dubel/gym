@@ -9,5 +9,6 @@ Kolejne pomysły na demo (zrobione: kontakt rękawicy, uniki, nokdaun z liczenie
 - [ ] Szybsze ładowanie: lżejsze tekstury, kompresja animacji.
 - [ ] Niska garda to tylko zamrożony klip bloku + skłon: lepiej osobna animacja z Mixamo (łokcie przy żebrach).
 - [ ] Jab czerwonego (niższy) nie sięga głowy niebieskiego, trafia tylko w korpus; celowanie ramieniem (IK) dałoby trafienia w głowę.
-- [ ] Trening: tarcze z trenerem (wywoływane kombinacje), licznik siły/szybkości, gruszka refleksowa; kolizja worka z ciałem przy mocnym bujaniu (odpychanie gracza).
+- [ ] Trening: tarcze z trenerem (wywoływane kombinacje), licznik siły/szybkości, gruszka refleksowa.
 - [ ] Trening: obracanie kamery myszą / prawą gałką przy swobodnym chodzeniu (teraz tylko krzyżak i dojazd za plecy).
+- [ ] Klincz: przytrzymanie przeciwnika z bliska (blokuje ciosy obu, zjada staminę), sędzia rozdziela po 2–3 s.

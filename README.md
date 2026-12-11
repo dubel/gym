@@ -12,7 +12,7 @@ Bez make: `npm install && npm run dev`. Wersja online: https://dubel.dev/gym/ (d
 ## Tryby
 Menu na starcie (strzałki / W S + Enter, mysz albo krzyżak / lewa gałka + A):
 - **Sparing** — walka z AI na 3 rundy w ringu, trzy poziomy: łatwy (rzadko czyta ciosy, długie przerwy między kombinacjami, słabsze ciosy), średni, trudny (czyta 9/10 ciosów wysoko/nisko, często robi uniki i zawsze kontruje, ciosy ×1.15).
-- **Trening** — swobodne chodzenie po sali i bicie w worki. Z dala od worka ruch jest względem kamery (do przodu i w bok postać skręca w stronę ruchu, do kamery cofa się tyłem). Bliżej niż 1,5 m od worka postać ustawia się do niego jak do przeciwnika (ruch i krążenie jak w ringu), puszcza go na 2,1 m. Worek to wahadło fizyczne (35 kg) na łańcuchu z belki: proste odpychają, sierpowe pchają w bok i skręcają, haki głównie podbijają. Uderzenie w worek i brzęk łańcucha mają własne dźwięki.
+- **Trening** — swobodne chodzenie po sali i bicie w worki. Z dala od worka postać chodzi zwykłym krokiem (animacja Mixamo „Walking”, na postoju „Looking Around”), ruch względem kamery: postać idzie tam, gdzie wskazuje gałka / WASD, kamera dojeżdża za plecy przy marszu do przodu. Bliżej niż 1,5 m od worka postać ustawia się do niego jak do przeciwnika (ruch i krążenie jak w ringu), puszcza go na 2,1 m. Worek to wahadło fizyczne (35 kg) na łańcuchu z belki: proste odpychają, sierpowe pchają w bok i skręcają, haki głównie podbijają. Rozbujany worek, w którego tor się wejdzie, odpycha gracza (mocniej rozpędzony zachwiewa nim, nigdy nie przewraca) i sam odbija się, tracąc impet. Uderzenie w worek i brzęk łańcucha mają własne dźwięki.
 
 Esc / Menu w trakcie gry: pauza z wyjściem do menu głównego.
 

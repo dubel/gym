@@ -24,6 +24,8 @@ const SIDE_CLIP = { right: 'walk_side_a', left: 'walk_side_b' };
 // natural ground speed of each step clip (m/s, measured from Mixamo's root travel; walk_fwd is in place,
 // estimated from its stride): playback is scaled so the feet keep up with the actual movement
 const STEP_CLIP_SPEED = [0.6, 0.89, 0.89, 0.89]; // forward, back, right, left
+// roaming the gym (training, away from the bags): an ordinary walk and a relaxed idle instead of the stance
+const ROAM_WALK_SPEED = 1.2; // m/s the walk clip's stride covers (foot travel per cycle)
 const KEEP_ROOT_MOTION = new Set(['ko', 'victory', 'getup', 'jab', 'cross', 'hook_l', 'hook_r', 'upper_l', 'upper_r']);
 const SLIP_TIME = 0.5;      // s for a full slip / lean-back and return
 const SLIP_COST = 5;
@@ -44,7 +46,7 @@ const RING_MARGIN = 0.35;      // m a falling body keeps from the ropes
 // Leg turns (rad, about each leg's hip-ankle axis so the knee follows the toe; + turns toward the left).
 // Mixamo's boxing stance points the rear (right) toe ~115 deg off the facing direction, nearly backwards;
 // the victory clip splays both feet ~60 deg out. Knockdown and getting up keep the clips' legs.
-const LEG_TURN = { fight: [0, 0.8], victory: [-0.6, 0.6], down: [0, 0] }; // [left, right]
+const LEG_TURN = { fight: [0, 0.8], victory: [-0.6, 0.6], down: [0, 0], roam: [0, 0] }; // [left, right]
 
 // Mixamo clips carry hip travel; the game moves the fighter root itself, so flatten it.
 function stripRootTravel(clip) {
@@ -127,7 +129,10 @@ export class Fighter {
     for (const [n, clip] of Object.entries(this.clips)) this.actions[n] = this.mixer.clipAction(clip);
 
     this.base = ['idle', 'walk_fwd', 'walk_back', SIDE_CLIP.right, SIDE_CLIP.left].map((n) => this.actions[n]);
-    for (const a of this.base) a.play().setEffectiveWeight(0);
+    this.roamBase = ['idle_roam', 'walk_roam'].map((n) => this.actions[n]);
+    for (const a of [...this.base, ...this.roamBase]) a.play().setEffectiveWeight(0);
+    this.roam = false; // set by the game: walk like a person, not a boxer
+    this.roamW = 0;
     this.layers = new Map(); // overlay action -> { w, target }
 
     const bone = (n) => this.model.getObjectByName(`mixamorig${n}`);
@@ -460,7 +465,7 @@ export class Fighter {
 
   // foot direction correction (see LEG_TURN), eased between states
   applyStance(dt) {
-    const want = LEG_TURN[this.isDown() ? 'down' : this.state === 'victory' ? 'victory' : 'fight'];
+    const want = LEG_TURN[this.isDown() ? 'down' : this.state === 'victory' ? 'victory' : this.roam ? 'roam' : 'fight'];
     this.legs.forEach(([upLeg, foot], i) => {
       this.legTurn[i] += (want[i] - this.legTurn[i]) * (1 - Math.exp(-6 * dt));
       if (Math.abs(this.legTurn[i]) < 0.01) return;
@@ -519,9 +524,26 @@ export class Fighter {
     const nominal = share.reduce((n, w, i) => n + w * STEP_CLIP_SPEED[i], 0);
     // standing still: nominal is 0, and a NaN time scale would freeze the clips for good
     const rate = nominal > 0 ? THREE.MathUtils.clamp(speed / nominal, 0.7, 1.6) : 1;
+    // boxing footwork and the roaming walk cross-fade
+    this.roamW += ((this.roam ? 1 : 0) - this.roamW) * (1 - Math.exp(-5 * dt));
+    const box = baseW * (1 - this.roamW), roam = baseW * this.roamW;
     const [idle, ...steps] = this.base; // walk_fwd, walk_back, side right, side left
-    idle.setEffectiveWeight((1 - moving) * baseW);
-    steps.forEach((a, i) => a.setEffectiveWeight(share[i] * moving * baseW).setEffectiveTimeScale(rate));
+    idle.setEffectiveWeight((1 - moving) * box);
+    steps.forEach((a, i) => a.setEffectiveWeight(share[i] * moving * box).setEffectiveTimeScale(rate));
+    const [still, walk] = this.roamBase;
+    const walking = Math.min(1, speed / 0.3);
+    still.setEffectiveWeight((1 - walking) * roam);
+    walk.setEffectiveWeight(walking * roam).setEffectiveTimeScale(THREE.MathUtils.clamp(speed / ROAM_WALK_SPEED, 0.6, 1.5));
+  }
+
+  // a swinging bag barges into the fighter: pushed along dir at speed v (m/s); a hard one staggers, never floors
+  shoved(dir, v) {
+    this.knock.addScaledVector(dir, v * 2);
+    if (v > 0.55 && this.canAct()) {
+      this.move = null; this.queued = null;
+      this.playLayer('hit_body', { speed: 1.6 });
+      this.setState('hit');
+    }
   }
 }
 

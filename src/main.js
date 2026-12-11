@@ -134,6 +134,9 @@ for (const b of bags) {
     if (name === 'hit') {
       sfx.bag({ ...atPoint(d.p), dmg: d.dmg });
       setTimeout(() => sfx.chain({ ...atPoint(bag.pivot, 0.8), k: Math.min(1, d.dmg / 12) }), 40);
+    } else if (name === 'bump') {
+      sfx.bag({ ...atPoint(d.p, 0.6), dmg: d.v * 6 });
+      if (d.v > 0.55) sfx.hurt({ ...at(player, 0.7), dmg: 4 }); // staggered (see Fighter.shoved)
     } else sfx.chain({ ...atPoint(bag.pivot, 0.5), k: d.k * 0.6 });
   };
 }
@@ -479,6 +482,7 @@ function setMode(m) {
   mode = m;
   document.body.dataset.mode = m;
   opp.root.visible = m !== 'train';
+  player.roam = false;
   player.ring = m === 'train' ? null : RING;
   if (m !== 'train') { key.position.set(RING.cx + 2, 7, RING.cz + 3); key.target.position.set(RING.cx, 0, RING.cz); }
   game.paused = false;
@@ -587,14 +591,14 @@ function updateTraining(sim, dt) {
 
   input.apply(player.input);
   if (train.target === roam) {
-    // stick / WASD are camera-relative. Forward and sideways the fighter turns toward where it walks;
-    // toward the camera it backpedals, still facing away (no turning on the spot to face the lens).
+    // stick / WASD are camera-relative; the fighter walks (an ordinary walk, see Fighter.roam) where the
+    // stick points, turning to face it
     const camFwd = _tf.set(-Math.sin(train.camYaw), 0, -Math.cos(train.camYaw));
     const inp = player.input;
     const move = _mv.set(0, 0, 0).addScaledVector(camFwd, inp.my).add(_tv.set(-camFwd.z, 0, camFwd.x).multiplyScalar(inp.mx));
     const speed = move.length();
     const ahead = speed > 0.1 ? move.dot(camFwd) / speed : 0;
-    if (speed > 0.1) roam.pos.copy(player.pos).addScaledVector(ahead > -0.3 ? move.clone().normalize() : camFwd, 3);
+    if (speed > 0.1) roam.pos.copy(player.pos).addScaledVector(move.clone().normalize(), 3);
     else roam.pos.copy(player.pos).addScaledVector(player.forward(_tv), 3);
     const f = player.forward(_tv);
     inp.my = move.dot(f);
@@ -607,7 +611,8 @@ function updateTraining(sim, dt) {
     view.pos.copy(player.pos).addScaledVector(_tf.set(Math.sin(train.camYaw), 0, Math.cos(train.camYaw)), -3);
   }
   player.update(sim, train.target, bagHit);
-  for (const b of bags) { b.update(sim); b.pushOut(player.pos, BODY_R); }
+  for (const b of bags) { b.update(sim); b.collide(player, BODY_R); }
+  player.roam = train.target === roam;
   collide(player.pos);
   player.pos.y = groundAt(player.pos.x, player.pos.z);
   // the key light and its shadows follow the player around the gym

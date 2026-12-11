@@ -103,13 +103,24 @@ export class Bag {
     }
   }
 
-  // keep a body (point p, radius r) out of the swinging bag: pushes p horizontally
-  pushOut(p, r) {
-    this.axisPoint(Math.max(this.bottom, Math.min(this.top, p.y + 1.1 - this.pivot.y)), _c);
+  // keep a fighter (footprint radius r) out of the bag; a bag swinging into them pushes them away
+  // (see Fighter.shoved) and bounces off, losing most of its speed along the push
+  collide(f, r) {
+    const p = f.pos;
+    const h = Math.max(this.bottom, Math.min(this.top, p.y + 1.1 - this.pivot.y)); // chest height on the bag
+    this.axisPoint(h, _c);
     const dx = p.x - _c.x, dz = p.z - _c.z, dist = Math.hypot(dx, dz), min = this.radius + r;
     if (dist >= min || dist < 1e-4) return;
-    p.x += (dx / dist) * (min - dist);
-    p.z += (dz / dist) * (min - dist);
+    const nx = dx / dist, nz = dz / dist;
+    p.x += nx * (min - dist);
+    p.z += nz * (min - dist);
+    // the bag's speed at that height toward the fighter: tilt rate times the lever under the pivot
+    const wn = this.tiltVel.x * nx + this.tiltVel.y * nz; // rad/s
+    const v = wn * -h;
+    if (v <= 0.15) return;
+    this.tiltVel.x -= nx * wn * 1.35; this.tiltVel.y -= nz * wn * 1.35;
+    f.shoved(_d.set(nx, 0, nz), v);
+    this.onSfx?.('bump', this, { p: _c, v });
   }
 }
 
