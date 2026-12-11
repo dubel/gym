@@ -4,17 +4,18 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 // Punch table. Hits are decided by glove contact (see contactWith): crosses and hooks only land on the head,
 // jabs and uppercuts (body: true) on the torso or the head (a shorter boxer's jab lands on the chest). pierce: share of damage that gets through a guard.
 export const MOVES = {
-  jab:     { clip: 'jab',     body: true, dmg: 5,  cost: 7,  speed: 1.5,  pierce: 0.15, label: 'lewy prosty' },
-  cross:   { clip: 'cross',   dmg: 9,  cost: 12, speed: 1.35, pierce: 0.15, label: 'prawy prosty' },
-  hook_l:  { clip: 'hook_l',  dmg: 11, cost: 15, speed: 1.3,  pierce: 0.35, label: 'lewy sierpowy' },
-  hook_r:  { clip: 'hook_r',  dmg: 12, cost: 16, speed: 1.25, pierce: 0.35, label: 'prawy sierpowy' },
-  upper_l: { clip: 'upper_l', body: true, dmg: 12, cost: 17, speed: 1.3,  pierce: 0.5,  label: 'lewy hak' },
-  upper_r: { clip: 'upper_r', body: true, dmg: 14, cost: 18, speed: 1.25, pierce: 0.5,  label: 'prawy hak' },
+  jab:     { clip: 'jab',     body: true, dmg: 5,  cost: 7,  speed: 1.9,  pierce: 0.15, label: 'lewy prosty' },
+  cross:   { clip: 'cross',   dmg: 9,  cost: 12, speed: 1.7,  pierce: 0.15, label: 'prawy prosty' },
+  hook_l:  { clip: 'hook_l',  dmg: 11, cost: 15, speed: 1.5,  pierce: 0.35, label: 'lewy sierpowy' },
+  hook_r:  { clip: 'hook_r',  dmg: 12, cost: 16, speed: 1.45, pierce: 0.35, label: 'prawy sierpowy' },
+  upper_l: { clip: 'upper_l', body: true, dmg: 12, cost: 17, speed: 1.5,  pierce: 0.5,  label: 'lewy hak' },
+  upper_r: { clip: 'upper_r', body: true, dmg: 14, cost: 18, speed: 1.45, pierce: 0.5,  label: 'prawy hak' },
 };
 
 const RECOVERY = 0.22;      // s after impact before the next action
 const COMBO_WINDOW = 0.08;  // s after impact from which a queued punch fires
 const LAYER_FADE = 0.12;    // s overlay cross-fade
+const PUNCH_FADE_IN = 0.06;
 const PUNCH_FADE_OUT = 0.4; // punches lunge the hips forward: ease back instead of snapping
 const HIT_STUN = 0.5;
 const WALK_SPEED = 1.5;     // m/s
@@ -38,7 +39,10 @@ const STUN_PER_DMG = 3.5;       // stun meter per point of clean head damage; 10
 const STUN_DECAY = 18;         // per second, from STUN_HOLD s after the last head shot
 const STUN_HOLD = 1.2;
 const STUN_TIME = 2.4;         // s of wobbling, defenceless
-const RING_MARGIN = 0.35;      // m a falling body keeps from the ropes
+const RING_MARGIN = 0.35;
+// Mixamo's boxing stance points the rear (right) toe ~115 deg off the facing direction, nearly backwards.
+// Turn the whole rear leg about its hip-ankle axis (knee follows the toe) by this much toward the front.
+const REAR_LEG_TURN = 0.8; // rad      // m a falling body keeps from the ropes
 
 // Mixamo clips carry hip travel; the game moves the fighter root itself, so flatten it.
 function stripRootTravel(clip) {
@@ -52,7 +56,8 @@ function stripRootTravel(clip) {
 }
 
 // Sample each clip once on a throwaway rig: punching hand = the one that extends most,
-// impact = that glove furthest forward (hip lunge included), travel = root motion of the hips.
+// impact = that glove furthest forward (hip lunge included), handStart = when it starts moving,
+// travel = root motion of the hips.
 function analyze(scene, clips) {
   const rig = SkeletonUtils.clone(scene);
   const mixer = new THREE.AnimationMixer(rig);
@@ -73,7 +78,7 @@ function analyze(scene, clips) {
       rig.updateMatrixWorld(true);
       lh.getWorldPosition(a); rh.getWorldPosition(b); chest.getWorldPosition(c);
       extL = Math.max(extL, a.distanceTo(c)); extR = Math.max(extR, b.distanceTo(c));
-      samples.push([t, a.z, b.z]); // the rig faces +Z
+      samples.push([t, a.z, b.z, a.clone(), b.clone()]); // the rig faces +Z
       // first moment the head really moves (the KO clip stands still for a while before falling)
       if (t === 0) head.getWorldPosition(head0);
       else if (moveStart < 0 && head.getWorldPosition(c).distanceTo(head0) > 0.05) moveStart = t;
@@ -87,7 +92,9 @@ function analyze(scene, clips) {
     const hand = extL > extR ? 'Left' : 'Right';
     const k = hand === 'Left' ? 1 : 2;
     const impact = samples.reduce((m, s) => (s[k] > m[k] ? s : m))[0];
-    info[clip.name] = { impact, hand, travel, moveStart: Math.max(0, moveStart) };
+    // first moment the punching hand leaves the guard: punches skip the still lead-in before it
+    const handStart = samples.find((s) => s[k + 2].distanceTo(samples[0][k + 2]) > 0.04)?.[0] ?? 0;
+    info[clip.name] = { impact, hand, travel, moveStart: Math.max(0, moveStart), handStart };
   }
   return info;
 }
@@ -128,6 +135,8 @@ export class Fighter {
     this.chest = bone('Spine2');
     this.belly = bone('Spine');
     this.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
+    this.rearLeg = [bone('RightUpLeg'), bone('RightFoot')];
+    this.stanceW = 1;
     this.arms = { Left: [bone('LeftHand'), bone('LeftForeArm')], Right: [bone('RightHand'), bone('RightForeArm')] };
     this.input = { mx: 0, my: 0, block: false, low: false, punch: null, slip: null };
     this.onSfx = null; // (name, fighter, data) -> plays a positioned sound
@@ -206,7 +215,7 @@ export class Fighter {
   canAct() { return this.state === 'free' || this.state === 'block'; }
 
   // ---- overlay layers (punch, block, reactions) blended over locomotion ----
-  playLayer(name, { speed = 1, once = true, time = 0, fadeOut = LAYER_FADE } = {}) {
+  playLayer(name, { speed = 1, once = true, time = 0, fadeIn = LAYER_FADE, fadeOut = LAYER_FADE } = {}) {
     const act = this.actions[name];
     for (const l of this.layers.values()) l.target = 0;
     act.reset();
@@ -216,6 +225,7 @@ export class Fighter {
     act.setEffectiveTimeScale(speed).play();
     const l = this.layers.get(act) ?? { w: 0, target: 1 };
     l.target = 1;
+    l.fadeIn = fadeIn;
     l.fadeOut = fadeOut;
     this.layers.set(act, l);
     return act;
@@ -245,11 +255,13 @@ export class Fighter {
     this.moveKey = key;
     this.power = tired;
     this.speed = m.speed * (0.75 + 0.25 * tired);
-    this.impactT = this.info[m.clip].impact / this.speed;
+    const info = this.info[m.clip];
+    const start = Math.max(0, info.handStart - 0.04);
+    this.impactT = (info.impact - start) / this.speed;
     this.impactDone = false;
     this.queued = null;
     this.punchId++;
-    this.playLayer(m.clip, { speed: this.speed, fadeOut: PUNCH_FADE_OUT });
+    this.playLayer(m.clip, { speed: this.speed, time: start, fadeIn: PUNCH_FADE_IN, fadeOut: PUNCH_FADE_OUT });
     this.setState('punch');
     this.onSfx?.('swing', this, { power: m.dmg / 10 });
     return true;
@@ -433,7 +445,22 @@ export class Fighter {
 
     this.blend(dt);
     this.mixer.update(dt);
+    this.applyStance(dt);
     this.applySpineBend();
+  }
+
+  // rear foot correction (see REAR_LEG_TURN); eased out while on the canvas, where the clips own the legs
+  applyStance(dt) {
+    const target = this.isDown() ? 0 : 1;
+    this.stanceW += (target - this.stanceW) * (1 - Math.exp(-6 * dt));
+    if (this.stanceW < 0.01) return;
+    const [upLeg, foot] = this.rearLeg;
+    const axis = upLeg.getWorldPosition(_a).sub(foot.getWorldPosition(_b)).normalize();
+    _q.setFromAxisAngle(axis, REAR_LEG_TURN * this.stanceW);
+    upLeg.parent.getWorldQuaternion(_pq);
+    _lq.copy(_pq).invert().multiply(_q).multiply(_pq);
+    upLeg.quaternion.premultiply(_lq);
+    upLeg.updateMatrixWorld(true);
   }
 
   // procedural spine bend on top of the clip: slips (sideways / back), the low guard's crunch, a stunned wobble
@@ -463,7 +490,7 @@ export class Fighter {
   blend(dt) {
     let sum = 0;
     for (const [act, l] of this.layers) {
-      const step = dt / (l.target > l.w ? LAYER_FADE : l.fadeOut);
+      const step = dt / (l.target > l.w ? l.fadeIn : l.fadeOut);
       l.w = l.target > l.w ? Math.min(l.target, l.w + step) : Math.max(l.target, l.w - step);
       if (l.w === 0 && l.target === 0) { act.stop(); this.layers.delete(act); continue; }
       sum += l.w;
